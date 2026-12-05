@@ -251,7 +251,8 @@ var t = document.createElement("p");
 t.style.cssText = "text-align:center;font-size:11px;color:#64748b;margin:8px 0 80px";
 t.textContent = "Firebase connected";
 document.body.appendChild(t);
-</script><script type="module">
+</script>
+<script type="module">
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
 import { doc, getDoc, setDoc, deleteDoc, collection, query, where, onSnapshot } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
 
@@ -293,6 +294,7 @@ function safeRender(){
   window.render();
 }
 
+/* ---- database layer: same db.get/db.set the app already uses, now backed by Firebase ---- */
 var _get = db.get, _set = db.set;
 db.get = function(k, d){
   if (k === "session") return cu ? (cu.email || "").toLowerCase() : d;
@@ -335,6 +337,7 @@ db.set = function(k, v){
   _set(k, v);
 };
 
+/* ---- live listeners ---- */
 function stopListen(){
   unsubs.forEach(function(f){ try { f(); } catch(e) {} });
   unsubs = [];
@@ -383,6 +386,7 @@ onAuthStateChanged(auth, async function(user){
   setStat(); window.render();
 });
 
+/* ---- login / logout / screen ---- */
 window.doAuth = async function(){
   var email = $("#em").value.trim().toLowerCase(), pw = $("#pw").value;
   if (!email.includes("@") || pw.length < 6) return alert("Enter a valid email and a password of 6+ characters.");
@@ -428,7 +432,8 @@ window.render = function(){
 };
 setStat();
 window.render();
-               </script><script type="module">
+</script>
+<script type="module">
 /* Funka Host - Admin controls: see every bot, Stop / Pause / Continue / Ban, warn and suspend users */
 var W = window;
 var admE = function(){ return CFG.ADMIN_EMAIL.toLowerCase(); };
@@ -482,8 +487,7 @@ function locked(id){
   return false;
 }
 ["setStatus", "toggleAuto", "delBot", "delFile", "upload"].forEach(function(n){
-  var o = W[n];
-  W[n] = function(id){ if (locked(id)) return; return o.apply(this, arguments); };
+  var o = W[n];  W[n] = function(id){ if (locked(id)) return; return o.apply(this, arguments); };
 });
 
 var oHome = W.vHome;
@@ -532,7 +536,8 @@ W.vAdmin = function(){
     '<div class="card"><h2>Users</h2>' + usersHtml + '</div>';
 };
 W.render && W.render();
-    </script><script type="module">
+</script>
+<script type="module">
 /* Funka Host - Owner mode: you are the admin, not a customer */
 var W = window;
 
@@ -567,7 +572,8 @@ W.vHome = function(u){
   return h;
 };
 W.render && W.render();
-    </script><script type="module">
+</script>
+<script type="module">
 /* Funka Host - M-Pesa payment with screenshot: user uploads, admin approves or rejects */
 var W = window;
 var okShot = function(s){ return typeof s === "string" && s.length < 900000 && /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(s); };
@@ -673,7 +679,8 @@ W.vAdmin = function(){
   return h;
 };
 W.render && W.render();
-    </script><script type="module">
+</script>
+<script type="module">
 /* Funka Host - Funka AI chat tab */
 var W = window;
 var AI_URL = "https://fanka-ai.animationkongfu.workers.dev";
@@ -778,36 +785,336 @@ W.render = function () {
   }
 };
 W.render();
-                                    </script><script type="module">
-/* Funka Host - Funka AI voice: speak button, Live talk mode, read aloud, and Show screen (screenshot help) */
+</script>
+<script type="module">
+/* Funka Host - Paid AI builds: user orders + pays by M-Pesa, admin accepts, generates with AI, reviews, delivers */
+var W = window;
+var AI_URL = "https://fanka-ai.animationkongfu.workers.dev";
+var BUILD_PRICE = "500"; /* KES per project */
+var TYPES = { website: "Website", app: "Mobile app", bot: "Bot" };
+var drafts = {}, busyId = "", busyMsg = "", codes = [];
+
+function raw(){ return db.get("pays", []); }
+function builds(){ return raw().filter(function(x){ return x.kind === "build"; }).sort(function(a, b){ return b.at - a.at; }); }
+function noBuilds(fn){
+  var g = db.get;
+  db.get = function(k, d){
+    var v = g.call(db, k, d);
+    return (k === "pays" && Array.isArray(v)) ? v.filter(function(x){ return x.kind !== "build"; }) : v;
+  };
+  try { return fn(); } finally { db.get = g; }
+}
+var pill = function(s){
+  var t = { pending: "Waiting for payment check", building: "In progress", delivered: "Ready ✅", rejected: "Rejected" }[s] || s;
+  return '<span class="pill ' + (s === "delivered" ? "on" : (s === "pending" || s === "building") ? "mid" : "off") + '">' + esc(t) + '</span>';
+};
+
+/* keep builds out of the normal payment views and out of plan approval */
+["vAdmin", "vPlans", "vHome"].forEach(function(n){
+  var o = W[n];
+  W[n] = function(){ var a = arguments, t = this; return noBuilds(function(){ return o.apply(t, a); }); };
+});
+var oDecide = W.decide;
+W.decide = function(id){
+  var p = raw().find(function(x){ return x.id === id; });
+  if (p && p.kind === "build") return;
+  return oDecide.apply(this, arguments);
+};
+
+/* screenshot shrink (same as payments) */
+function shrink(file){
+  return new Promise(function(res, rej){
+    var r = new FileReader();
+    r.onerror = rej;
+    r.onload = function(){
+      var im = new Image();
+      im.onerror = rej;
+      im.onload = function(){
+        var tries = [[900, 0.6], [700, 0.5], [550, 0.4]], out = "";
+        for (var i = 0; i < tries.length; i++) {
+          var s = Math.min(1, tries[i][0] / Math.max(im.width, im.height));
+          var c = document.createElement("canvas");
+          c.width = Math.max(1, Math.round(im.width * s)); c.height = Math.max(1, Math.round(im.height * s));
+          c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+          out = c.toDataURL("image/jpeg", tries[i][1]);
+          if (out.length < 600000) break;
+        }
+        out.length < 900000 ? res(out) : rej(new Error("too big"));
+      };
+      im.src = r.result;
+    };
+    r.readAsDataURL(file);
+  });
+}
+
+function fmt(t){
+  var parts = String(t).split("```"), out = "";
+  for (var i = 0; i < parts.length; i++) {
+    if (i % 2 === 1) {
+      var c = parts[i].replace(/^[a-zA-Z0-9+#-]*\n/, "").replace(/\n$/, "");
+      codes.push(c);
+      out += '<div style="position:relative;margin:8px 0"><button class="g" style="position:absolute;right:6px;top:6px;padding:4px 10px;font-size:12px" onclick="bCopy(' + (codes.length - 1) + ',this)">Copy</button>' +
+        '<pre style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:34px 10px 10px;overflow-x:auto;max-height:340px;font-size:12px;white-space:pre">' + esc(c) + '</pre></div>';
+    } else out += esc(parts[i]).replace(/\n/g, "<br>");
+  }
+  return out;
+}
+W.bCopy = function(i, btn){
+  var t = codes[i] || "";
+  var done = function(){ btn.textContent = "Copied ✓"; setTimeout(function(){ btn.textContent = "Copy"; }, 1500); };
+  try { navigator.clipboard.writeText(t).then(done, function(){ fb(t); done(); }); } catch (e) { fb(t); done(); }
+};
+function fb(t){ var x = document.createElement("textarea"); x.value = t; document.body.appendChild(x); x.select(); try { document.execCommand("copy"); } catch (e) {} document.body.removeChild(x); }
+function firstCode(t){
+  var m = String(t).match(/```[a-zA-Z0-9+#-]*\n([\s\S]*?)```/);
+  return m ? m[1] : String(t);
+}
+W.bDownload = function(id){
+  var p = builds().find(function(x){ return x.id === id; });
+  if (!p || !p.result) return;
+  var ext = p.btype === "website" ? "index.html" : p.btype === "bot" ? "bot.js" : "app.txt";
+  var multi = (String(p.result).match(/```/g) || []).length > 2;
+  if (multi) ext = "project.txt";
+  var blob = new Blob([multi ? p.result : firstCode(p.result)], { type: "text/plain" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = ext; document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 500);
+};
+
+/* ---------- user: order page ---------- */
+function myBuilds(u){
+  var mine = builds().filter(function(x){ return x.email === u.email; });
+  if (!mine.length) return "";
+  codes = [];
+  return '<div class="card"><h2>My builds</h2>' + mine.map(function(p){
+    return '<div style="margin:10px 0;padding-top:10px;border-top:1px solid var(--line)"><div class="top"><b>' + esc(TYPES[p.btype] || p.btype) + '</b>' + pill(p.status) + '</div>' +
+      '<span class="mut">' + new Date(p.at).toLocaleString() + '</span><br><span class="mut">' + esc(String(p.brief || "").slice(0, 160)) + '</span>' +
+      (p.status === "delivered" && p.result ? '<div style="margin-top:8px">' + fmt(p.result) + '<div class="row"><button onclick="bDownload(\'' + p.id + '\')">⬇ Download file</button></div></div>' : '') +
+      (p.status === "rejected" ? '<p class="mut" style="color:#fcd34d">The admin could not accept this order. Please contact support.</p>' : '') + '</div>';
+  }).join("") + '</div>';
+}
+function orderView(u){
+  var price = "KES " + BUILD_PRICE + " per project";
+  return '<div class="top"><button class="g" onclick="view=\'ai\';render()">← Back</button></div>' +
+    '<div class="card"><h2>🛠️ Order a build</h2><p class="mut">Only want the code? Ask Funka AI in the chat. It is free. If you want us to build the whole project for you, order it here. After payment, the admin checks it and your finished project appears here.</p>' +
+    '<select id="btype"><option value="website">Website</option><option value="app">Mobile app</option><option value="bot">Bot (WhatsApp / Telegram / Discord)</option></select>' +
+    '<textarea id="bbrief" rows="5" placeholder="Describe what you want. Example: a website for my barber shop in Nairobi with services, prices and a WhatsApp button."></textarea>' +
+    '<p class="mut">Price: <b style="color:#fff">' + esc(price) + '</b><br>Send the money by M-Pesa to <b style="color:#fff">' + esc(CFG.MPESA) + '</b>, then upload the screenshot of the M-Pesa message.</p>' +
+    '<input id="bcode" placeholder="M-Pesa code (optional)"><input id="bshot" type="file" accept="image/*">' +
+    '<div class="row"><button id="bsend" onclick="bSubmit()">Send order</button></div></div>' + myBuilds(u);
+}
+W.bSubmit = async function(){
+  var u = me(), brief = (($("#bbrief") || {}).value || "").trim(), f = $("#bshot") && $("#bshot").files[0];
+  if (brief.length < 20) return alert("Please describe what you want (at least a few words).");
+  if (!f) return alert("Please upload your M-Pesa payment screenshot.");
+  if (builds().some(function(x){ return x.email === u.email && (x.status === "pending" || x.status === "building"); })) return alert("You already have an order in progress.");
+  var btn = $("#bsend"); btn.disabled = true; btn.textContent = "Uploading...";
+  var shot;
+  try { shot = await shrink(f); } catch (e) { btn.disabled = false; btn.textContent = "Send order"; return alert("Could not use that image. Try another screenshot."); }
+  var ps = raw().slice();
+  ps.push({ id: uid(), kind: "build", btype: $("#btype").value, brief: brief.slice(0, 3000), plan: "build", email: u.email,
+    code: (($("#bcode") || {}).value || "").trim().toUpperCase(), shot: shot, status: "pending", at: Date.now() });
+  db.set("pays", ps);
+  alert("Order sent! The admin will check your payment and start your build.");
+  render();
+};
+
+/* ---------- admin: AI projects ---------- */
+function askAI(prompt){
+  var user = W.FB && W.FB.auth && W.FB.auth.currentUser;
+  if (!user) return Promise.reject(new Error("login"));
+  return user.getIdToken().then(function(token){
+    return fetch(AI_URL, { method: "POST", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
+      body: JSON.stringify({ messages: [{ role: "user", content: prompt }] }) });
+  }).then(function(r){ return r.json(); }).then(function(d){ if (d.reply) return d.reply; throw new Error(d.error || "AI error"); });
+}
+function setBuild(id, fn){
+  var ps = raw().slice(), p = ps.find(function(x){ return x.id === id; });
+  if (!p) return;
+  fn(p); db.set("pays", ps);
+}
+W.bAccept = function(id){ setBuild(id, function(p){ p.status = "building"; }); render(); };
+W.bReject = function(id){ if (!confirm("Reject this order?")) return; setBuild(id, function(p){ p.status = "rejected"; }); render(); };
+W.bDraft = function(id, v){ drafts[id] = v; };
+W.bSave = function(id){ setBuild(id, function(p){ p.result = drafts[id] || p.result || ""; }); alert("Draft saved."); };
+W.bDeliver = function(id){
+  var v = drafts[id] || (builds().find(function(x){ return x.id === id; }) || {}).result || "";
+  if (!v.trim()) return alert("Nothing to deliver yet. Generate or paste the code first.");
+  if (!confirm("Deliver this to the user now?")) return;
+  setBuild(id, function(p){ p.result = v; p.status = "delivered"; p.deliveredAt = Date.now(); });
+  render();
+};
+function brief1(p){ return "Type: " + (TYPES[p.btype] || p.btype) + ". Customer request: " + String(p.brief || "").slice(0, 1100); }
+var RULES = " Define every CSS variable you use. Do not invent facts such as addresses, phone numbers or dates; use clear placeholders like +254 7XX XXX XXX.";
+W.bGen = async function(id){
+  var p = builds().find(function(x){ return x.id === id; });
+  if (!p || busyId) return;
+  busyId = id; busyMsg = "AI is writing…"; render();
+  var prompt = "Build this for a paying customer. " + brief1(p) +
+    "\n\nReply with ONE complete, working, mobile-friendly solution. For a website put all HTML, CSS and JS in a single file inside ONE code block. For a bot give the full code file in ONE code block, then short setup steps. For an app give the full single-file web app code." + RULES;
+  try {
+    var t = await askAI(prompt);
+    drafts[id] = t;
+    setBuild(id, function(x){ x.result = t; });
+  } catch (e) { alert("AI could not finish: " + e.message + ". Try again."); }  busyId = ""; render();
+};
+/* large project: plan the files, then write each file one by one */
+W.bGenBig = async function(id){
+  var p = builds().find(function(x){ return x.id === id; });
+  if (!p || busyId) return;
+  busyId = id; busyMsg = "Planning the project…"; render();
+  var acc = "";
+  try {
+    var plan = await askAI("You are a senior software architect. Plan this project. " + brief1(p) +
+      "\n\nReply with JSON ONLY, no other text, in this shape: {\"files\":[{\"path\":\"index.js\",\"purpose\":\"short purpose\"}]}. Use at most 8 files. Each file must be small enough to write in under 200 lines. Include package.json or config files if needed.");
+    var m = plan.match(/\{[\s\S]*\}/), files = [];
+    try { files = JSON.parse(m ? m[0] : "{}").files || []; } catch (e) { files = []; }
+    files = files.filter(function(f){ return f && f.path; }).slice(0, 8);
+    if (!files.length) throw new Error("could not plan the files");
+    var list = files.map(function(f){ return f.path + " - " + String(f.purpose || "").slice(0, 70); }).join("\n");
+    acc = "# Project files\n" + files.map(function(f){ return "- " + f.path; }).join("\n") + "\n";
+    for (var i = 0; i < files.length; i++) {
+      busyMsg = "Writing file " + (i + 1) + " of " + files.length + ": " + files[i].path; render();
+      var code = await askAI("You are writing one file of a larger project. " + brief1(p) +
+        "\n\nAll files of the project:\n" + list + "\n\nWrite ONLY the complete, working code of this file: " + files[i].path +
+        ". Reply with ONE code block and nothing else." + RULES);
+      acc += "\n## " + files[i].path + "\n" + (code.indexOf("```") >= 0 ? code : "```\n" + code + "\n```") + "\n";
+      drafts[id] = acc;
+    }
+    busyMsg = "Writing setup steps…"; render();
+    var steps = await askAI("Write short, simple setup and run steps (max 10 lines, numbered) for this project. " + brief1(p) + "\nFiles:\n" + list);
+    acc += "\n## How to run\n" + steps + "\n";
+    drafts[id] = acc;
+    setBuild(id, function(x){ x.result = acc; });
+  } catch (e) {
+    if (acc) { drafts[id] = acc; setBuild(id, function(x){ x.result = acc; }); }
+    alert("AI stopped: " + e.message + ". " + (acc ? "What was written is saved. You can continue or edit it." : "Try again."));
+  }
+  busyId = ""; render();
+};
+function adminCard(){
+  var bs = builds();
+  codes = [];
+  var open = bs.filter(function(p){ return p.status === "pending" || p.status === "building"; });
+  var done = bs.filter(function(p){ return p.status === "delivered" || p.status === "rejected"; }).slice(0, 6);
+  var one = function(p){
+    var pr = BUILD_PRICE ? ' · KES ' + BUILD_PRICE : '';
+    var h = '<div style="margin:10px 0;padding-top:10px;border-top:1px solid var(--line)"><div class="top"><b>' + esc(p.email) + '</b>' + pill(p.status) + '</div>' +
+      '<span class="mut">' + esc(TYPES[p.btype] || p.btype) + pr + ' · ' + new Date(p.at).toLocaleString() + (p.code ? ' · Code: ' + esc(p.code) : '') + '</span>' +
+      '<div style="margin:6px 0;word-break:break-word">' + esc(p.brief || "").replace(/\n/g, "<br>") + '</div>';
+    if (p.status === "pending") {
+      h += (p.shot ? '<img src="' + (/^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(p.shot) ? p.shot : "") + '" onclick="showShot(\'' + p.id + '\')" style="display:block;width:100%;max-height:200px;object-fit:contain;background:#020617;border-radius:10px"><span class="mut">Tap the picture to enlarge</span>' : '<span class="mut">No screenshot</span>') +
+        '<div class="row"><button onclick="bAccept(\'' + p.id + '\')">Accept payment</button><button class="r" onclick="bReject(\'' + p.id + '\')">Reject</button></div>';
+    } else if (p.status === "building") {
+      h += '<textarea rows="8" oninput="bDraft(\'' + p.id + '\',this.value)" placeholder="AI result appears here. You can edit it before delivering.">' + esc(drafts[p.id] !== undefined ? drafts[p.id] : (p.result || "")) + '</textarea>' +
+        '<div class="row" style="flex-wrap:wrap"><button id="gen_' + p.id + '" onclick="bGen(\'' + p.id + '\')"' + (busyId ? " disabled" : "") + '>' + (busyId === p.id ? busyMsg : "✨ Generate (quick)") + '</button><button id="genbig_' + p.id + '" onclick="bGenBig(\'' + p.id + '\')"' + (busyId ? " disabled" : "") + '>🏗️ Generate large project</button><button class="g" onclick="bSave(\'' + p.id + '\')">Save draft</button></div>' +
+        '<div class="row"><button onclick="bDeliver(\'' + p.id + '\')">📦 Deliver to user</button><button class="r" onclick="bReject(\'' + p.id + '\')">Reject</button></div>';
+    }
+    return h + '</div>';
+  };
+  return '<div class="card"><h2>🤖 AI projects (' + open.length + ' open)</h2>' + (open.map(one).join("") || '<p class="mut">No AI build orders yet.</p>') + '</div>' +
+    (done.length ? '<div class="card"><h2>Finished AI projects</h2>' + done.map(function(p){
+      return '<div class="top" style="margin:8px 0"><span>' + esc(p.email) + '<br><span class="mut">' + esc(TYPES[p.btype] || p.btype) + ' · ' + new Date(p.at).toLocaleDateString() + '</span></span>' + pill(p.status) + '</div>';
+    }).join("") + '</div>' : '');
+}
+var oAdmin = W.vAdmin;
+W.vAdmin = function(){
+  var h = oAdmin.apply(this, arguments);
+  var j = h.indexOf('<div class="card"><h2>Announcement');
+  var card = adminCard();
+  return j >= 0 ? h.slice(0, j) + card + h.slice(j) : h + card;
+};
+
+/* ---------- navigation: "Order a build" card on the AI tab, and the order page ---------- */
+var prev = W.render;
+W.render = function(){
+  prev();
+  var a = document.getElementById("app");
+  if (!a || !document.getElementById("nav").children.length) return;
+  var u = me();
+  if (!u) return;
+  if (view === "build") {
+    var lo = a.querySelector('p a[onclick^="logout"]');
+    var tail = lo ? lo.parentElement.outerHTML : "";
+    a.innerHTML = orderView(u) + tail;
+    Array.prototype.forEach.call(document.getElementById("nav").children, function(x){ x.className = /AI/.test(x.innerText) ? "a" : ""; });
+  } else if (view === "ai" && !isAdmin(u) && !a.querySelector("#orderbtn")) {
+    var first = a.firstElementChild;
+    if (first) first.insertAdjacentHTML("afterend", '<div class="card"><b>Want a full website, app or bot built for you?</b><p class="mut">Order it here. Pay by M-Pesa and get the finished code.</p><button id="orderbtn" onclick="view=\'build\';render()">🛠️ Order a build</button></div>');
+  }
+};
+W.render();
+</script>
+<script type="module">
+/* Funka Host - Funka AI v3 look: orb Live screen with Settings, + menu, thinking steps, reply action buttons */
 var W = window;
 var AI_URL = "https://fanka-ai.animationkongfu.workers.dev";
 var SR = W.SpeechRecognition || W.webkitSpeechRecognition;
-var lang = "en-KE", readAloud = false, live = false, listening = false, speaking = false, noSpeech = 0, pendingImage = null, rec = null;
-try { lang = localStorage.getItem("funkaLang") || "en-KE"; readAloud = localStorage.getItem("funkaRead") === "1"; } catch (e) {}
+var lang = "auto", voiceURI = "", soundOn = true, pendingImage = null;
+try { lang = localStorage.getItem("funkaLang10") || "auto"; voiceURI = localStorage.getItem("funkaVoice") || ""; if (localStorage.getItem("funkaSound") === "0") soundOn = false; } catch (e) {}
+function save(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 
-/* attach the screenshot to the AI request without touching the chat code */
+var st = document.createElement("style");
+st.textContent =
+  "#fvbar,#fv9{display:none!important}" +
+  "#fv10 .rb{width:46px;height:46px;border-radius:50%;border:0;background:var(--line,#2c3545);color:#fff;font-size:22px;padding:0;display:flex;align-items:center;justify-content:center;flex:none}" +
+  "#fv10 .orbbtn{width:46px;height:46px;border-radius:50%;border:0;padding:0;flex:none;background:radial-gradient(circle at 50% 72%,#8a96c4,#2a4486 62%,#1a2a5c)}" +
+  ".fvrec .card:has(#aiin)>.row,.fvrec #aiin{display:none!important}" +
+  ".fvrecp{background:var(--bg,#0b0f19);border:1px solid var(--line,#2c3545);border-radius:24px;padding:14px 12px 12px;margin:4px 0 8px}" +
+  ".fvtx{min-height:54px;max-height:150px;overflow:auto;font-size:16px;line-height:1.45;color:#e8edf5;padding:2px 6px 12px;word-break:break-word}" +
+  ".fvtx.ph{color:#7d8aa3}" +
+  ".fvrow{display:flex;align-items:center;gap:10px}" +
+  ".fvwave{flex:1;display:flex;align-items:center;justify-content:center;gap:3px;height:46px;overflow:hidden}" +
+  ".fvwave i{display:block;width:3px;height:3px;border-radius:2px;background:#cbd5e1;transition:height .15s}" +
+  ".fvwave.hot i{animation:fvw .7s ease-in-out infinite;background:#fff}" +
+  "@keyframes fvw{0%,100%{height:4px}50%{height:30px}}" +
+  "#fv10 .rb.send,.fvrecp .rb.send{background:#d9633b;color:#fff;font-size:24px}" +
+  "#fv10 .rbl{flex:1;background:var(--bg,#0b0f19);border:1px solid var(--line,#2c3545);border-radius:23px;color:#9aa6bb;height:46px;display:flex;align-items:center;padding:0 14px;font-size:14px}" +
+  ".fvmenu{position:fixed;left:14px;bottom:90px;max-height:70vh;overflow:auto;z-index:9000;width:250px;background:#262a33;border-radius:18px;padding:6px 0;box-shadow:0 8px 30px #000a}" +
+  ".fvmenu button{display:flex;width:100%;align-items:center;gap:12px;background:none;border:0;color:#fff;font-size:15px;padding:12px 16px;text-align:left;border-radius:0}" +
+  ".fvmenu small{margin-left:auto;font-size:11px;color:#9aa6bb;border:1px solid #4a5568;border-radius:9px;padding:1px 7px}" +
+  ".fvact{display:flex;gap:6px;margin-top:10px}" +
+  ".fvact button{background:none;border:0;padding:6px 8px;color:#aab4c5;font-size:20px;line-height:1}" +
+  ".fvact button.on{color:#22c55e}" +
+  ".fvsteps div{padding:3px 0;color:#9aa6bb;font-size:14px}.fvsteps b{color:#22c55e;font-weight:500}.fvsteps i{font-style:normal;color:#60a5fa}" +
+  "#lvx{position:fixed;left:0;top:0;right:0;bottom:0;z-index:99999;background:#000;color:#e8edf5;display:flex;flex-direction:column;align-items:center;font-family:inherit}" +
+  "#lvx .lb{width:64px;height:64px;border-radius:50%;border:0;background:#1f2229;color:#fff;font-size:26px;padding:0;display:flex;align-items:center;justify-content:center}" +
+  "#lvx .lb.off{background:#3a2024;color:#ffb4b4}#lvx .lb.on{background:#22c55e;color:#052e16}" +
+  "#lvx .lx{width:64px;height:64px;border-radius:50%;border:0;background:#fff;color:#000;font-size:28px;padding:0}" +
+  "#lvo{width:230px;height:230px;border-radius:50%;background:radial-gradient(circle at 50% 75%,#8a96c4,#2a4486 60%,#16254f);box-shadow:0 0 60px #2a448655;transition:transform .3s}" +
+  "#lvo.l{animation:lbr 4s ease-in-out infinite}#lvo.s{animation:lsp .8s ease-in-out infinite alternate}#lvo.t{animation:lth 1.6s linear infinite}" +
+  "@keyframes lbr{0%,100%{transform:scale(1)}50%{transform:scale(1.05)}}@keyframes lsp{0%{transform:scale(.96)}100%{transform:scale(1.2);box-shadow:0 0 90px #5b7fd8aa}}@keyframes lth{0%{filter:hue-rotate(0)}100%{filter:hue-rotate(360deg)}}" +
+  "#lvsheet{position:fixed;left:0;right:0;bottom:0;z-index:100000;background:#2b2d33;border-radius:26px 26px 0 0;padding:14px 14px 28px;display:none;max-height:70%;overflow:auto}" +
+  "#lvsheet .row{display:flex;align-items:center;gap:12px;padding:16px 14px;border-bottom:1px solid #444850;font-size:17px;color:#fff;background:none;width:100%;border-radius:0;border-left:0;border-right:0;border-top:0;text-align:left}" +
+  "#lvsheet .row span{margin-left:auto;color:#9aa6bb;font-size:15px}";
+document.head.appendChild(st);
+
+/* ---------- send the screenshot with the next message + remember when a request started (for the steps) ---------- */
+var reqStart = 0, reqImage = false;
 var realFetch = W.fetch.bind(W);
-W.fetch = function(url, opts){
+W.fetch = function (url, opts) {
   try {
-    if (String(url) === AI_URL && pendingImage && opts && typeof opts.body === "string") {
-      var b = JSON.parse(opts.body); b.image = pendingImage; opts = Object.assign({}, opts, { body: JSON.stringify(b) });
-      pendingImage = null; setTimeout(paint, 0);
+    if (String(url) === AI_URL && opts && typeof opts.body === "string") {
+      reqStart = Date.now(); reqImage = !!pendingImage;
+      if (pendingImage) {
+        var b = JSON.parse(opts.body); b.image = pendingImage;
+        opts = Object.assign({}, opts, { body: JSON.stringify(b) });
+        pendingImage = null; setTimeout(function () { paintBar(); paintLive(); }, 0);
+      }
     }
   } catch (e) {}
   return realFetch(url, opts);
 };
 
-function ta(){ return document.getElementById("aiin"); }
-function setText(v){ var t = ta(); if (t) { t.value = v; t.dispatchEvent(new Event("input")); } }
-function save(k, v){ try { localStorage.setItem(k, v); } catch (e) {} }
+function ta() { return document.getElementById("aiin"); }
+function setText(v) { var t = ta(); if (t) { t.value = v; t.dispatchEvent(new Event("input")); } var x = document.getElementById("fvtx"); if (x) { x.textContent = v || "Listening…"; x.className = "fvtx" + (v ? "" : " ph"); x.scrollTop = x.scrollHeight; } }
 
-function shrinkImg(file){
-  return new Promise(function(res, rej){
+function shrinkImg(file) {
+  return new Promise(function (res, rej) {
     var r = new FileReader(); r.onerror = rej;
-    r.onload = function(){
+    r.onload = function () {
       var im = new Image(); im.onerror = rej;
-      im.onload = function(){
+      im.onload = function () {
         var tries = [[1024, 0.7], [800, 0.6], [640, 0.5]], out = "";
         for (var i = 0; i < tries.length; i++) {
           var s = Math.min(1, tries[i][0] / Math.max(im.width, im.height));
@@ -825,129 +1132,692 @@ function shrinkImg(file){
   });
 }
 
-/* ---------- speaking the answer ---------- */
-function speakable(t){
-  t = String(t).replace(/```[\s\S]*?```/g, " The code is on your screen. ").replace(/[*_#`>|]/g, "").replace(/\s+/g, " ").trim();
-  return t.length > 900 ? t.slice(0, 900) + ". The rest is on your screen." : t;
+/* ---------- speaking: short pieces, chosen voice ---------- */
+var speakToken = 0, speaking = false, playingEl = null;
+function isSw(t) { var m = String(t).match(/\b(habari|nini|sana|kwa|wewe|mimi|asante|tafadhali|unaweza|kwamba|lakini|pia|hapa|bonyeza|fungua|ndiyo|hapana|sawa|nzuri|jambo|shida)\b/gi); return !!m && m.length >= 2; }
+function ttsLang(t) { return lang === "auto" ? (isSw(t) ? "sw-KE" : "en-KE") : lang; }
+function voices() { try { return W.speechSynthesis ? W.speechSynthesis.getVoices() : []; } catch (e) { return []; } }
+function pickVoice(l) {
+  var vs = voices(), i;
+  if (voiceURI) for (i = 0; i < vs.length; i++) if (vs[i].voiceURI === voiceURI) return vs[i];
+  var p = l.slice(0, 2);
+  for (i = 0; i < vs.length; i++) if (vs[i].lang && vs[i].lang.replace("_", "-").toLowerCase().indexOf(l.toLowerCase()) === 0) return vs[i];
+  for (i = 0; i < vs.length; i++) if (vs[i].lang && vs[i].lang.toLowerCase().indexOf(p) === 0) return vs[i];
+  return null;
 }
-function speak(text){
-  return new Promise(function(done){
+function speakable(t) {
+  t = String(t).replace(/```[\s\S]*?```/g, " The code is on your screen. ").replace(/[*_#`>|~]/g, "").replace(/\s+/g, " ").trim();
+  return t.length > 1200 ? t.slice(0, 1200) + ". The rest is on your screen." : t;
+}
+function chunks(t) {
+  var parts = t.match(/[^.!?\n]+[.!?]*/g) || [t], out = [], cur = "";
+  parts.forEach(function (p) { if ((cur + p).length > 180 && cur) { out.push(cur.trim()); cur = p; } else cur += p; });
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+function speak(text) {
+  return new Promise(function (done) {
+    var my = ++speakToken;
     if (!W.speechSynthesis) return done();
-    try {
-      W.speechSynthesis.cancel();
-      var u = new SpeechSynthesisUtterance(speakable(text));
-      u.lang = lang; speaking = true;
-      var fin = function(){ speaking = false; done(); };
-      u.onend = fin; u.onerror = fin;
-      W.speechSynthesis.speak(u);
-      setTimeout(fin, 60000);
-    } catch (e) { speaking = false; done(); }
+    var l = ttsLang(text), list = chunks(speakable(text)), i = 0;
+    try { W.speechSynthesis.cancel(); } catch (e) {}
+    speaking = true; paintLive();
+    var next = function () {
+      if (my !== speakToken || i >= list.length) { if (my === speakToken) { speaking = false; paintLive(); } return done(); }
+      var u = new SpeechSynthesisUtterance(list[i++]), fin = false;
+      u.lang = l; var v = pickVoice(l); if (v) u.voice = v;
+      var go = function () { if (fin) return; fin = true; setTimeout(next, 30); };
+      u.onend = go; u.onerror = go;
+      try { W.speechSynthesis.speak(u); } catch (e) { go(); }
+      setTimeout(go, 20000);
+    };
+    next();
   });
 }
-function lastReply(){
+function stopSpeaking() { speakToken++; speaking = false; try { if (W.speechSynthesis) W.speechSynthesis.cancel(); } catch (e) {} }
+function lastReply() {
   var cards = document.querySelectorAll("#aimsgs > .card");
   if (!cards.length) return "";
-  var c = cards[cards.length - 1].cloneNode(true);
-  Array.prototype.forEach.call(c.querySelectorAll("pre"), function(p){ p.replaceWith(document.createTextNode(" The code is on your screen. ")); });
-  Array.prototype.forEach.call(c.querySelectorAll("button"), function(b){ b.remove(); });
-  Array.prototype.forEach.call(c.querySelectorAll("br"), function(b){ b.replaceWith(document.createTextNode(" ")); });
-  return c.textContent;
+  return cardText(cards[cards.length - 1]);
+}
+function cardText(card) {
+  var c = card.cloneNode(true);
+  Array.prototype.forEach.call(c.querySelectorAll(".fvact,.fvsteps"), function (p) { p.remove(); });
+  Array.prototype.forEach.call(c.querySelectorAll("pre"), function (p) { p.replaceWith(document.createTextNode(" The code is on your screen. ")); });
+  Array.prototype.forEach.call(c.querySelectorAll("button"), function (b) { b.remove(); });
+  Array.prototype.forEach.call(c.querySelectorAll("br"), function (b) { b.replaceWith(document.createTextNode(" ")); });
+  return c.textContent.trim();
+}
+function fullText(card) {
+  var c = card.cloneNode(true);
+  Array.prototype.forEach.call(c.querySelectorAll(".fvact,.fvsteps"), function (p) { p.remove(); });
+  Array.prototype.forEach.call(c.querySelectorAll("button"), function (b) { b.remove(); });
+  Array.prototype.forEach.call(c.querySelectorAll("pre"), function (p) { p.replaceWith(document.createTextNode("\n```\n" + p.textContent + "\n```\n")); });
+  Array.prototype.forEach.call(c.querySelectorAll("br"), function (b) { b.replaceWith(document.createTextNode("\n")); });
+  return c.textContent.trim();
 }
 
-/* ---------- listening ---------- */
-function stopAll(){
-  live = false; listening = false; noSpeech = 0;
-  try { if (rec) rec.abort(); } catch (e) {}
-  try { if (W.speechSynthesis) W.speechSynthesis.cancel(); } catch (e) {}
-  speaking = false; paint();
+/* ---------- reply buttons under each answer ---------- */
+var rate = {};
+try { rate = JSON.parse(localStorage.getItem("funkaRate") || "{}"); } catch (e) {}
+function decorate() {
+  if (view !== "ai") return;
+  var cards = document.querySelectorAll("#aimsgs > .card");
+  Array.prototype.forEach.call(cards, function (c, idx) {
+    if (c.classList.contains("mut") || c.querySelector(".fvact")) return;
+    if (c.style.borderColor || (c.getAttribute("style") || "").indexOf("--warn") > -1) return;
+    var d = document.createElement("div"); d.className = "fvact";
+    d.setAttribute("data-i", idx);
+    var key = "r" + idx + ":" + fullText(c).length;
+    d.innerHTML =
+      '<button title="Copy" onclick="fv10Copy(this)">⧉</button>' +
+      '<button title="Share or save" onclick="fv10Share(this)">⇪</button>' +
+      '<button title="Read aloud" onclick="fv10Play(this)">▷</button>' +
+      '<button title="Good answer" class="' + (rate[key] === 1 ? "on" : "") + '" data-k="' + key + '" onclick="fv10Rate(this,1)">👍</button>' +
+      '<button title="Bad answer" class="' + (rate[key] === -1 ? "on" : "") + '" data-k="' + key + '" onclick="fv10Rate(this,-1)">👎</button>' +
+      '<button title="Try again" onclick="fv10Again(this)">↻</button>';
+    c.appendChild(d);
+  });
 }
-function listen(auto){
-  if (!SR) { alert("Voice is not available on this phone's browser. Use the microphone on your keyboard instead."); live = false; paint(); return; }
-  if (listening) return;
-  var final = "", interim = "";
-  rec = new SR();
-  rec.lang = lang; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
-  rec.onstart = function(){ listening = true; paint(); };
-  rec.onresult = function(e){
-    interim = "";
-    for (var i = e.resultIndex; i < e.results.length; i++) {
-      if (e.results[i].isFinal) final += e.results[i][0].transcript + " "; else interim += e.results[i][0].transcript;
-    }
-    setText((final + interim).trim());
-  };
-  rec.onerror = function(e){
-    if (e.error === "not-allowed" || e.error === "service-not-allowed") {
-      alert("Please allow the microphone for this app (phone Settings, Apps, Funka Host, Permissions, Microphone).");
-      live = false;
-    }
-  };
-  rec.onend = async function(){
-    listening = false; paint();
-    var said = final.trim();
-    if (!said) {
-      if (live && ++noSpeech < 3) return listen(true);
-      if (live) { live = false; paint(); }
-      return;
-    }
-    noSpeech = 0;
-    if (!ta()) return stopAll();
-    await W.aiSend();
-    if (live && view === "ai") {
-      await speak(lastReply());
-      if (live && view === "ai") listen(true);
-    } else if (readAloud && view === "ai") speak(lastReply());
-  };
-  try { rec.start(); } catch (e) { listening = false; }
-}
-
-W.fvMic = function(){ if (listening) { try { rec.stop(); } catch (e) {} return; } live = false; listen(false); };
-W.fvLive = function(){ if (live) return stopAll(); live = true; noSpeech = 0; paint(); listen(true); };
-W.fvRead = function(){ readAloud = !readAloud; save("funkaRead", readAloud ? "1" : "0"); if (!readAloud && W.speechSynthesis) W.speechSynthesis.cancel(); paint(); };
-W.fvLang = function(v){ lang = v; save("funkaLang", v); };
-W.fvShot = function(){ var f = document.getElementById("fvfile"); if (f) f.click(); };
-W.fvShotPicked = async function(inp){
-  var f = inp.files && inp.files[0]; if (!f) return;
-  try {
-    pendingImage = await shrinkImg(f);
-    var t = ta(); if (t && !t.value.trim()) setText("Please look at my screen and help me fix this.");
-  } catch (e) { alert("Could not use that picture. Try another screenshot."); }
-  inp.value = ""; paint();
+function cardOf(b) { return b.closest(".card"); }
+W.fv10Copy = function (b) {
+  var t = fullText(cardOf(b));
+  var ok = function () { b.textContent = "✓"; setTimeout(function () { b.textContent = "⧉"; }, 1400); };
+  try { navigator.clipboard.writeText(t).then(ok, function () { fb(t); ok(); }); } catch (e) { fb(t); ok(); }
 };
-W.fvShotClear = function(){ pendingImage = null; paint(); };
+function fb(t) { var x = document.createElement("textarea"); x.value = t; document.body.appendChild(x); x.select(); try { document.execCommand("copy"); } catch (e) {} document.body.removeChild(x); }
+W.fv10Share = function (b) {
+  var t = fullText(cardOf(b));
+  if (navigator.share) { navigator.share({ text: t }).catch(function () {}); return; }
+  var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([t], { type: "text/plain" })); a.download = "funka-ai-answer.txt";
+  document.body.appendChild(a); a.click(); a.remove();
+};
+W.fv10Play = function (b) {
+  if (playingEl === b) { stopSpeaking(); playingEl.textContent = "▷"; playingEl = null; return; }
+  if (playingEl) playingEl.textContent = "▷";
+  playingEl = b; b.textContent = "⏹";
+  speak(cardText(cardOf(b))).then(function () { if (playingEl === b) { b.textContent = "▷"; playingEl = null; } });
+};
+W.fv10Rate = function (b, v) {
+  var k = b.getAttribute("data-k"); rate[k] = rate[k] === v ? 0 : v;
+  try { localStorage.setItem("funkaRate", JSON.stringify(rate)); } catch (e) {}
+  Array.prototype.forEach.call(b.parentElement.querySelectorAll("[data-k]"), function (x) { x.className = ""; });
+  if (rate[k] === 1) b.parentElement.querySelectorAll("[data-k]")[0].className = "on";
+  if (rate[k] === -1) b.parentElement.querySelectorAll("[data-k]")[1].className = "on";
+};
+W.fv10Again = function (b) {
+  var card = cardOf(b), n = card.previousElementSibling, guard = 0;
+  while (n && guard++ < 4) { if (!n.classList.contains("card") && n.textContent.trim()) break; n = n.previousElementSibling; }
+  var q = n ? n.textContent.trim() : "";
+  if (!q) return;
+  setText(q); W.aiSend();
+};
 
-/* ---------- the buttons ---------- */
-function paint(){
+/* ---------- thinking steps ---------- */
+function lastUserText() {
+  var kids = document.querySelectorAll("#aimsgs > div:not(.card)"), t = "";
+  if (kids.length) t = kids[kids.length - 1].textContent || "";
+  return t;
+}
+function stepList() {
+  var q = lastUserText().toLowerCase(), list = ["Thinking"];
+  if (reqImage) list.push("Analyzing your screenshot");
+  if (/website|web site|html|app|bot|code|script|discord|telegram|whatsapp|css|javascript|python|project/.test(q)) {
+    list.push("Planning the project", "Creating the code", "Checking the code");
+  } else if (/search|latest|news|price|research|find|who is|what is happening/.test(q)) {
+    list.push("Looking for information", "Reading the results");
+  } else {
+    list.push("Analyzing your question");
+  }
+  list.push("Writing the answer");
+  return list;
+}
+function steps() {
+  var cards = document.querySelectorAll("#aimsgs > .card.mut");
+  Array.prototype.forEach.call(cards, function (c) {
+    if (c.textContent.indexOf("thinking") === -1 && !c.querySelector(".fvsteps")) return;
+    var s = Math.max(0, (Date.now() - reqStart) / 1000), list = c.__list || (c.__list = stepList());
+    var cur = Math.min(list.length - 1, Math.floor(s / 2.5)), dots = ["●··", "·●·", "··●"][Math.floor(s * 3) % 3];
+    var h = '<div class="fvsteps">' + list.map(function (x, i) { return '<div>' + (i < cur ? "<b>✓</b> " + x : i === cur ? '<i>' + dots + '</i> ' + x + "…" : "") + '</div>'; }).join("") + '</div>';
+    if (c.getAttribute("data-s") !== h) { c.setAttribute("data-s", h); c.innerHTML = h; }
+  });
+}
+setInterval(function () { if (view === "ai") { steps(); } }, 500);
+
+/* ---------- composer row: + menu, Speak, Live orb ---------- */
+var dict = false, drec = null, dbase = "", dorig = "", dquiet = 0;
+function dictStart() {
+  if (!SR) { alert("Voice is not available on this phone's browser. Use the microphone on your keyboard instead."); dict = false; paintBar(); return; }
+  var r = new SR(); drec = r;
+  r.lang = lang === "auto" ? "en-KE" : lang; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
+  var got = false;
+  r.onresult = function (e) { var s = ""; got = true; dquiet = 0; for (var i = 0; i < e.results.length; i++) s += e.results[i][0].transcript + " "; setText((dbase + " " + s).trim()); hot(); };
+  r.onerror = function (e) { if (e && (e.error === "not-allowed" || e.error === "service-not-allowed")) { alert("Please allow the microphone for this app (phone Settings, Apps, Funka Host, Permissions, Microphone)."); dict = false; } };
+  r.onend = function () {
+    if (r !== drec) return;
+    if (got) dbase = (ta() ? ta().value : dbase);
+    if (!got && ++dquiet >= 4) dict = false;
+    if (dict && view === "ai" && ta()) setTimeout(function () { if (dict && r === drec) dictStart(); }, 250);
+    else { dict = false; paintBar(); }
+  };
+  try { r.start(); } catch (e) { dict = false; }
+  paintBar();
+}
+var hotT = null;
+function hot() {
+  var w = document.getElementById("fvwave"); if (!w) return;
+  w.classList.add("hot"); if (hotT) clearTimeout(hotT);
+  hotT = setTimeout(function () { var x = document.getElementById("fvwave"); if (x) x.classList.remove("hot"); }, 900);
+}
+function endDict() { dict = false; try { if (drec) drec.stop(); } catch (e) {} }
+W.fv10RecCancel = function () { endDict(); setText(dorig); paintBar(); };
+W.fv10RecStop = function () { endDict(); paintBar(); var t = ta(); if (t) t.focus(); };
+W.fv10RecSend = function () { endDict(); var t = ta(); paintBar(); if (t && t.value.trim()) W.aiSend(); };
+W.fv10Speak = function () {
+  if (dict) { dict = false; try { drec.stop(); } catch (e) {} paintBar(); return; }
+  if (!ta()) return;
+  dict = true; dquiet = 0; dbase = ta().value.trim(); dorig = dbase; dictStart();
+};
+W.fv10Menu = function () {
+  var m = document.getElementById("fvmenu");
+  if (m) { m.remove(); return; }
+  m = document.createElement("div"); m.id = "fvmenu"; m.className = "fvmenu";
+  var soon = function (n) { return '<button onclick="fv10Soon(\'' + n + '\')">' + n + '<small>Soon</small></button>'; };
+  m.innerHTML =
+    '<button onclick="fv10Pick(\'image\')">📷 Photo or screenshot</button>' +
+    '<button onclick="fv10Pick(\'file\')">📎 Files (text or code)</button>' +
+    soon("📓 Notebooks") + soon("☁️ Drive") + soon("🗺️ Map") + soon("🖼️ Create images") + soon("📝 Canvas") + soon("🔎 Deep research") +
+    '<button onclick="fv10Soon(\'🎬 Video\')">🎬 Video<small>Upgrade</small></button><button onclick="fv10Soon(\'🎵 Music\')">🎵 Music<small>Upgrade</small></button>';
+  document.body.appendChild(m);
+  var bt = document.querySelector("#fv10 .rb"), rc = bt ? bt.getBoundingClientRect() : null;
+  if (rc) { m.style.bottom = Math.max(8, W.innerHeight - rc.top + 8) + "px"; m.style.left = Math.max(8, rc.left) + "px"; }
+};
+function closeMenu() { var m = document.getElementById("fvmenu"); if (m) m.remove(); }
+W.fv10Soon = function (n) { closeMenu(); alert(n.replace(/^\S+\s/, "") + " is coming soon to Funka AI."); };
+W.fv10Pick = function (k) {
+  closeMenu();
+  if (k === "image" && pendingImage) { pendingImage = null; paintBar(); return; }
+  var f = document.getElementById(k === "image" ? "fv10img" : "fv10txt"); if (f) f.click();
+};
+W.fv10Img = async function (inp) {
+  var f = inp.files && inp.files[0]; if (!f) return;
+  try { pendingImage = await shrinkImg(f); var t = ta(); if (t && !t.value.trim()) setText("Please look at my screenshot and tell me what to do."); }
+  catch (e) { alert("Could not use that picture. Try another one."); }
+  inp.value = ""; paintBar();
+};
+W.fv10Txt = function (inp) {
+  var f = inp.files && inp.files[0]; if (!f) return;
+  if (f.size > 20000) { alert("That file is too big. Please pick a file under 20 KB, or paste the important part."); inp.value = ""; return; }
+  var r = new FileReader();
+  r.onload = function () { var t = ta(); if (t) setText((t.value ? t.value + "\n\n" : "") + "File " + f.name + ":\n```\n" + String(r.result).slice(0, 2800) + "\n```\n"); };
+  r.readAsText(f); inp.value = "";
+};
+function paintBar() {
   var t = ta();
   if (!t || view !== "ai") return;
-  var old = document.getElementById("fvbar"); if (old) old.remove();
-  var b = document.createElement("div");
-  b.id = "fvbar";
-  var btn = function(label, fn, on){ return '<button class="' + (on ? "" : "g") + '" style="flex:1;min-width:30%;padding:10px 4px;font-size:13px" onclick="' + fn + '">' + label + '</button>'; };
+  var old = document.getElementById("fv10"); if (old) old.remove();
+  var b = document.createElement("div"); b.id = "fv10";
+  document.body.classList.toggle("fvrec", !!dict);
+  if (dict) {
+    var bars = ""; for (var k = 0; k < 34; k++) bars += '<i style="animation-delay:' + ((k * 83) % 700) + 'ms"></i>';
+    var cur = t.value.trim();
+    b.innerHTML =
+      '<div class="fvrecp"><div id="fvtx" class="fvtx' + (cur ? "" : " ph") + '">' + (cur ? cur.replace(/</g, "&lt;") : "Listening…") + '</div>' +
+      '<div class="fvrow"><button class="rb" onclick="fv10RecCancel()" title="Cancel">✕</button>' +
+      '<div id="fvwave" class="fvwave">' + bars + '</div>' +
+      '<button class="rb" onclick="fv10RecStop()" title="Stop and edit">⏹</button>' +
+      '<button class="rb send" onclick="fv10RecSend()" title="Send">↑</button></div></div>';
+    t.parentElement.insertBefore(b, t);
+    return;
+  }
   b.innerHTML =
-    '<div style="display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 6px">' +
-    btn(listening && !live ? "⏹ Stop" : "🎤 Speak", "fvMic()", listening && !live) +
-    btn(live ? (speaking ? "🔊 Talking… (tap to stop)" : listening ? "🔴 Listening… (tap to stop)" : "🔴 Live on (tap to stop)") : "🔴 Live talk", "fvLive()", live) +
-    btn(pendingImage ? "📷 Screenshot ready ✓" : "📷 Show screen", pendingImage ? "fvShotClear()" : "fvShot()", !!pendingImage) +
-    '</div>' +
-    '<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px">' +
-    '<select style="flex:1;margin:0;padding:8px" onchange="fvLang(this.value)"><option value="en-KE"' + (lang === "en-KE" ? " selected" : "") + '>English</option><option value="sw-KE"' + (lang === "sw-KE" ? " selected" : "") + '>Kiswahili</option></select>' +
-    '<button class="' + (readAloud ? "" : "g") + '" style="flex:1;padding:8px;font-size:13px" onclick="fvRead()">' + (readAloud ? "🔊 Read aloud: ON" : "🔈 Read aloud: OFF") + '</button></div>' +
-    (pendingImage ? '<p class="mut" style="margin:0 0 6px">Your screenshot will be sent with your next message. Tap the button again to remove it.</p>' : '') +
-    '<input id="fvfile" type="file" accept="image/*" style="display:none" onchange="fvShotPicked(this)">';
-  t.parentElement.insertBefore(b, t);
+    '<div style="display:flex;gap:8px;align-items:center;margin:4px 0 8px">' +
+    '<button class="rb" onclick="fv10Menu()">＋</button>' +
+    '<div class="rbl">' + (pendingImage ? "📷 Screenshot ready ✓" : "Ask Funka AI…") + '</div>' +
+    '<button class="rb" onclick="fv10Speak()">🎤</button>' +
+    '<button class="orbbtn" title="Live talk" onclick="fv10Live()"></button></div>' +
+    '<input id="fv10img" type="file" accept="image/*" style="display:none" onchange="fv10Img(this)">' +
+    '<input id="fv10txt" type="file" accept=".txt,.js,.json,.html,.css,.py,.md,.csv,text/*" style="display:none" onchange="fv10Txt(this)">';  t.parentElement.insertBefore(b, t);
 }
 
-/* the chat redraws itself after every message, so put the buttons back when that happens */
-var obs = new MutationObserver(function(){
-  if (view === "ai" && document.getElementById("aiin") && !document.getElementById("fvbar")) paint();
+/* ---------- LIVE: orb screen ---------- */
+var live = false, muted = false, busy = false, lrec = null, lsilence = 0, lstatus = "", youText = "", aiText = "", lgen = 0, lfinal = "", lcheck = null, recAlt = false;
+
+function paintLive() {
+  var o = document.getElementById("lvx"); if (!live || !o) return;
+  var mode = busy ? "t" : speaking ? "s" : (!muted && lrec ? "l" : "");
+  var w = document.getElementById("lvo"); if (w) w.className = mode;
+  var s = document.getElementById("lvs");
+  if (s) s.textContent = lstatus || (busy ? "Thinking…" : speaking ? "Talking… tap the orb to interrupt" : muted ? "Microphone is off" : "Listening…");
+  var y = document.getElementById("lvy"); if (y) y.textContent = youText ? "You: " + youText : "";
+  var a = document.getElementById("lva"); if (a) a.textContent = aiText;
+  var m = document.getElementById("lvm"); if (m) { m.className = "lb" + (muted ? " off" : ""); m.textContent = muted ? "🔇" : "🎤"; }
+  var c = document.getElementById("lvc"); if (c) c.className = "lb" + (pendingImage ? " on" : "");
+}
+function openLive() {
+  if (live || !ta()) return;
+  if (dict) { dict = false; try { drec.stop(); } catch (e) {} }
+  closeMenu();
+  live = true; muted = false; busy = false; lsilence = 0; lstatus = ""; youText = ""; aiText = ""; lgen++; recAlt = false;
+  var o = document.createElement("div"); o.id = "lvx";
+  o.innerHTML =
+    '<div style="flex:1"></div>' +
+    '<div id="lvo" onclick="fv10Interrupt()"></div>' +
+    '<div id="lvs" style="margin-top:34px;font-size:16px;color:#9aa6bb;text-align:center;padding:0 20px"></div>' +
+    '<div id="lvy" style="margin-top:10px;font-size:16px;color:#e8edf5;text-align:center;padding:0 24px;max-height:60px;overflow:auto"></div>' +
+    '<div id="lva" style="flex:1;overflow:auto;width:100%;box-sizing:border-box;padding:12px 24px;font-size:14px;line-height:1.5;color:#8c97ab;text-align:center"></div>' +
+    '<div style="display:flex;gap:20px;align-items:center;justify-content:center;padding:10px 0 34px">' +
+    '<button class="lb" onclick="fv10Sheet(true)">⚙️</button>' +
+    '<button id="lvc" class="lb" onclick="fv10LiveShot()">📷</button>' +
+    '<button id="lvm" class="lb" onclick="fv10Mute()">🎤</button>' +
+    '<button class="lx" onclick="fv10Close()">✕</button></div>' +
+    '<input id="lvfile" type="file" accept="image/*" style="display:none" onchange="fv10LivePicked(this)">' +
+    '<div id="lvsheet"></div>';
+  document.body.appendChild(o);
+  paintLive(); liveListen();
+}
+function closeLive() {
+  live = false; lgen++;
+  try { if (lrec) { var r = lrec; lrec = null; r.onend = null; r.abort(); } } catch (e) {}
+  if (lcheck) { clearInterval(lcheck); lcheck = null; }
+  stopSpeaking();
+  var o = document.getElementById("lvx"); if (o) o.remove();
+}
+W.fv10Live = openLive;
+W.fv10Close = closeLive;
+W.fv10Interrupt = function () { if (speaking) { stopSpeaking(); lsilence = 0; if (!muted && !busy) liveListen(); paintLive(); } };
+W.fv10Mute = function () {
+  muted = !muted; lstatus = "";
+  if (muted) { try { if (lrec) { var r = lrec; lrec = null; r.onend = null; r.abort(); } } catch (e) {} }
+  else if (!busy && !speaking) liveListen();
+  paintLive();
+};
+
+/* Settings sheet: Voice, Language */
+function langName(l) { return l === "auto" ? "Auto-detect" : l === "sw-KE" ? "Kiswahili" : "English"; }
+W.fv10Sheet = function (show) {
+  var s = document.getElementById("lvsheet"); if (!s) return;
+  if (!show) { s.style.display = "none"; return; }
+  var cur = pickVoice(ttsLang("hello"));
+  s.innerHTML =
+    '<div style="text-align:center;font-weight:600;font-size:18px;margin:6px 0 12px;color:#fff">Settings</div>' +
+    '<button class="row" onclick="fv10Voices()">🔊 Voice<span>' + (cur ? cur.name : "Phone default") + ' ›</span></button>' +
+    '<button class="row" onclick="fv10LangPick()">🌐 Language<span>' + langName(lang) + ' ›</span></button>' +
+    '<button class="row" onclick="fv10Sound()">🔈 Speak answers<span>' + (soundOn ? "On" : "Off (text only)") + '</span></button>' +
+    '<button class="row" style="justify-content:center;border:0;color:#9aa6bb" onclick="fv10Sheet(false)">Close</button>';
+  s.style.display = "block";
+};
+W.fv10Voices = function () {
+  var s = document.getElementById("lvsheet"), l = ttsLang("hello"), vs = voices(), p = lang === "sw-KE" ? "sw" : "en";
+  var list = vs.filter(function (v) { return v.lang && v.lang.toLowerCase().indexOf(p) === 0; });
+  if (!list.length) list = vs;
+  var h = '<div style="text-align:center;font-weight:600;font-size:18px;margin:6px 0 12px;color:#fff">Choose a voice</div>';
+  if (!list.length) h += '<div style="padding:14px;color:#9aa6bb">This phone has no extra voices. Install one in phone Settings, General management, Text-to-speech.</div>';
+  list.forEach(function (v, i) {
+    h += '<button class="row" onclick="fv10Voice(' + vs.indexOf(v) + ')">' + v.name + '<span>' + (voiceURI === v.voiceURI ? "✓" : v.lang) + '</span></button>';
+  });
+  h += '<button class="row" style="justify-content:center;border:0;color:#9aa6bb" onclick="fv10Sheet(true)">Back</button>';
+  s.innerHTML = h;
+};
+W.fv10Voice = function (i) {
+  var v = voices()[i]; if (!v) return;
+  voiceURI = v.voiceURI; save("funkaVoice", voiceURI);
+  try { W.speechSynthesis.cancel(); var u = new SpeechSynthesisUtterance("Hello, I am Funka AI."); u.voice = v; u.lang = v.lang; W.speechSynthesis.speak(u); } catch (e) {}
+  fv10Voices();
+};
+W.fv10LangPick = function () {
+  var s = document.getElementById("lvsheet");
+  var row = function (v) { return '<button class="row" onclick="fv10Lang(\'' + v + '\')">' + langName(v) + '<span>' + (lang === v ? "✓" : "") + '</span></button>'; };
+  s.innerHTML = '<div style="text-align:center;font-weight:600;font-size:18px;margin:6px 0 12px;color:#fff">Language</div>' + row("auto") + row("en-KE") + row("sw-KE") +
+    '<button class="row" style="justify-content:center;border:0;color:#9aa6bb" onclick="fv10Sheet(true)">Back</button>';
+};
+W.fv10Lang = function (v) { lang = v; save("funkaLang10", v); recAlt = false; if (lrec) { try { lrec.abort(); } catch (e) {} } fv10Sheet(true); };
+W.fv10Sound = function () { soundOn = !soundOn; save("funkaSound", soundOn ? "1" : "0"); if (!soundOn) stopSpeaking(); fv10Sheet(true); };
+
+function recLang() { return lang === "auto" ? (recAlt ? "sw-KE" : "en-KE") : lang; }
+
+function liveListen() {
+  if (!live || muted || busy || speaking || lrec) return;
+  if (!SR) { lstatus = "Voice is not available on this browser."; paintLive(); return; }
+  var gen = lgen, r = new SR(), last = 0, heard = false;
+  lrec = r; lfinal = "";
+  r.lang = recLang(); r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
+  r.onresult = function (e) {
+    var s = ""; for (var i = 0; i < e.results.length; i++) s += e.results[i][0].transcript + " ";
+    lfinal = s.trim(); heard = true; last = Date.now(); lsilence = 0; youText = lfinal; paintLive();
+  };
+  r.onerror = function (e) {
+    if (e && (e.error === "not-allowed" || e.error === "service-not-allowed")) {
+      lrec = null; muted = true; lstatus = "Please allow the microphone in phone Settings, Apps, Funka Host, Permissions."; paintLive();
+    }
+  };
+  r.onend = function () {
+    if (gen !== lgen || r !== lrec) return;
+    lrec = null;
+    if (lcheck) { clearInterval(lcheck); lcheck = null; }
+    finishTurn(lfinal);
+  };
+  try { r.start(); } catch (e) { lrec = null; setTimeout(function () { if (gen === lgen) liveListen(); }, 600); return; }
+  if (lcheck) clearInterval(lcheck);
+  lcheck = setInterval(function () {
+    if (gen !== lgen || r !== lrec) { clearInterval(lcheck); lcheck = null; return; }
+    if (heard && Date.now() - last > 1600) { clearInterval(lcheck); lcheck = null; try { r.stop(); } catch (e) {} }
+  }, 250);
+  paintLive();
+}
+
+async function finishTurn(said) {
+  if (!live) return;
+  said = (said || "").trim();
+  if (!said && !pendingImage) {
+    if (lang === "auto") recAlt = !recAlt;           /* in Auto, try the other language next */
+    if (++lsilence >= 8) { muted = true; lstatus = "I stopped listening. Tap the microphone to continue."; paintLive(); return; }
+    return setTimeout(liveListen, 300);
+  }
+  if (!said && pendingImage) said = "Please look at my screenshot and tell me what to do.";
+  lsilence = 0; busy = true; aiText = ""; paintLive();
+  var gen = lgen;
+  if (!ta()) { closeLive(); return; }
+  setText(said);
+  try { await W.aiSend(); } catch (e) {}
+  if (gen !== lgen || !live) return;
+  busy = false;
+  var reply = lastReply();
+  aiText = reply; youText = said; paintLive();
+  if (soundOn && reply) await speak(reply);
+  if (gen !== lgen || !live) return;
+  paintLive();
+  if (!muted) setTimeout(liveListen, 250);
+}
+
+W.fv10LiveShot = function () {
+  if (pendingImage) { pendingImage = null; paintLive(); return; }
+  var f = document.getElementById("lvfile"); if (f) f.click();
+};
+W.fv10LivePicked = async function (inp) {
+  var f = inp.files && inp.files[0]; if (!f) return;
+  try { pendingImage = await shrinkImg(f); } catch (e) { alert("Could not use that picture. Try another screenshot."); inp.value = ""; return; }
+  inp.value = ""; paintLive();
+  if (busy) return;
+  stopSpeaking();
+  var said = lfinal;
+  try { if (lrec) { var r = lrec; lrec = null; r.onend = null; r.abort(); } } catch (e) {}
+  if (lcheck) { clearInterval(lcheck); lcheck = null; }
+  finishTurn(said);
+};
+
+/* ---------- keep everything in place after the chat redraws ---------- */
+var obs = new MutationObserver(function () {
+  if (view !== "ai") return;
+  if (document.getElementById("aiin") && !document.getElementById("fv10")) paintBar();
+  decorate();
 });
-obs.observe(document.getElementById("app"), { childList: true });
+obs.observe(document.getElementById("app"), { childList: true, subtree: true });
+document.addEventListener("click", function (e) { var m = document.getElementById("fvmenu"); if (m && !m.contains(e.target) && !(e.target.closest && e.target.closest("#fv10"))) m.remove(); });
+try { if (W.speechSynthesis) W.speechSynthesis.getVoices(); } catch (e) {}
 
 var prev = W.render;
-W.render = function(){
+W.render = function () {
   prev();
-  if (view !== "ai" && (live || listening || speaking)) stopAll();
-  else paint();
+  if (view !== "ai") { if (live) closeLive(); if (dict) { dict = false; try { drec.stop(); } catch (e) {} } document.body.classList.remove("fvrec"); closeMenu(); }
+  else { paintBar(); decorate(); }
 };
 W.render();
-                           </script>
+</script>
+<script type="module">
+/* Funka Host - Funka AI: hear the answer. Tap the speaker under a reply; a player bar shows pause, time, progress and close */
+var W = window;
+var token = 0, list = [], idx = 0, total = 0, doneChars = 0, paused = false, elapsed = 0, tick = null, playing = false;
+
+var st = document.createElement("style");
+st.textContent =
+  "#fv12{position:fixed;left:12px;right:12px;top:calc(env(safe-area-inset-top,0px) + 10px);z-index:100001;background:#2b2d33;border-radius:20px;padding:10px 14px;display:flex;align-items:center;gap:12px;box-shadow:0 6px 24px #000b;color:#fff}" +
+  "#fv12 .pp{width:44px;height:44px;border-radius:50%;border:0;background:#fff;color:#000;font-size:18px;padding:0;display:flex;align-items:center;justify-content:center;flex:none}" +
+  "#fv12 .tm{font-size:15px;min-width:44px;font-variant-numeric:tabular-nums}" +
+  "#fv12 .bar{flex:1;height:3px;background:#555a63;border-radius:2px;position:relative}" +
+  "#fv12 .bar i{position:absolute;left:0;top:0;bottom:0;width:0;background:#fff;border-radius:2px;transition:width .3s}" +
+  "#fv12 .cx{background:none;border:0;color:#fff;font-size:26px;padding:4px 6px;flex:none}";
+document.head.appendChild(st);
+
+function get(k, d) { try { return localStorage.getItem(k) || d; } catch (e) { return d; } }
+function isSw(t) { var m = String(t).match(/\b(habari|nini|sana|kwa|wewe|mimi|asante|tafadhali|unaweza|kwamba|lakini|pia|hapa|bonyeza|fungua|ndiyo|hapana|sawa|nzuri|jambo|shida)\b/gi); return !!m && m.length >= 2; }
+function voicePick(l) {
+  var vs = []; try { vs = W.speechSynthesis.getVoices(); } catch (e) {}
+  var uri = get("funkaVoice", ""), i;
+  if (uri) for (i = 0; i < vs.length; i++) if (vs[i].voiceURI === uri) return vs[i];
+  var p = l.slice(0, 2);
+  for (i = 0; i < vs.length; i++) if (vs[i].lang && vs[i].lang.replace("_", "-").toLowerCase().indexOf(l.toLowerCase()) === 0) return vs[i];
+  for (i = 0; i < vs.length; i++) if (vs[i].lang && vs[i].lang.toLowerCase().indexOf(p) === 0) return vs[i];
+  return null;
+}
+function lang(t) { var l = get("funkaLang10", "auto"); return l === "auto" ? (isSw(t) ? "sw-KE" : "en-KE") : l; }
+function cleanText(card) {
+  var c = card.cloneNode(true);
+  Array.prototype.forEach.call(c.querySelectorAll(".fvact,.fvsteps"), function (p) { p.remove(); });
+  Array.prototype.forEach.call(c.querySelectorAll("pre"), function (p) { p.replaceWith(document.createTextNode(" The code is on your screen. ")); });
+  Array.prototype.forEach.call(c.querySelectorAll("button"), function (b) { b.remove(); });
+  Array.prototype.forEach.call(c.querySelectorAll("br"), function (b) { b.replaceWith(document.createTextNode(" ")); });
+  return c.textContent.replace(/[*_#`>|~]/g, "").replace(/\s+/g, " ").trim();
+}
+function chunks(t) {
+  var parts = t.match(/[^.!?\n]+[.!?]*/g) || [t], out = [], cur = "";
+  parts.forEach(function (p) { if ((cur + p).length > 180 && cur) { out.push(cur.trim()); cur = p; } else cur += p; });
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+function fmt(s) { s = Math.floor(s); var m = Math.floor(s / 60), r = s % 60; return (m < 10 ? "0" : "") + m + ":" + (r < 10 ? "0" : "") + r; }
+
+function bar() {
+  var b = document.getElementById("fv12");
+  if (!playing) { if (b) b.remove(); return; }
+  if (!b) {
+    b = document.createElement("div"); b.id = "fv12";
+    b.innerHTML = '<button class="pp" onclick="fv12Pause()"></button><span class="tm">00:00</span><div class="bar"><i></i></div><button class="cx" onclick="fv12Close()" title="Close">✕</button>';
+    document.body.appendChild(b);
+  }
+  b.querySelector(".pp").textContent = paused ? "▶" : "❚❚";
+  b.querySelector(".tm").textContent = fmt(elapsed);
+  var done = doneChars, i = b.querySelector(".bar i");
+  i.style.width = (total ? Math.min(100, Math.round(done * 100 / total)) : 0) + "%";
+}
+function step(my) {
+  if (my !== token || paused) return;
+  if (idx >= list.length) { stop(); return; }
+  var text = list[idx], u;
+  try { u = new SpeechSynthesisUtterance(text); } catch (e) { stop(); return; }
+  var l = lang(text); u.lang = l; var v = voicePick(l); if (v) u.voice = v;
+  var fin = false, go = function () {
+    if (fin || my !== token) return; fin = true;
+    if (paused) return;                       /* paused: stay on this piece */
+    doneChars += text.length; idx++; setTimeout(function () { step(my); }, 30);
+  };
+  u.onend = go; u.onerror = function () { if (!paused) go(); };
+  try { W.speechSynthesis.speak(u); } catch (e) { go(); return; }
+  setTimeout(function () { if (!fin && my === token && !paused) go(); }, 20000);
+}
+function stop() {
+  token++; playing = false; paused = false;
+  if (tick) { clearInterval(tick); tick = null; }
+  try { W.speechSynthesis.cancel(); } catch (e) {}
+  bar();
+}
+function begin(text) {
+  stop();
+  if (!W.speechSynthesis || !text) return;
+  token++; var my = token;
+  list = chunks(text); idx = 0; doneChars = 0; elapsed = 0; paused = false; playing = true;
+  total = list.reduce(function (a, x) { return a + x.length; }, 0);
+  bar();
+  try { W.speechSynthesis.cancel(); } catch (e) {}
+  step(my);
+  tick = setInterval(function () {
+    if (document.getElementById("lvx")) { stop(); return; }       /* the Live screen has its own voice */
+    if (!paused) elapsed += 0.25;
+    bar();
+  }, 250);
+}
+
+W.fv12Pause = function () {
+  if (!playing) return;
+  if (!paused) { paused = true; try { W.speechSynthesis.cancel(); } catch (e) {} }
+  else { paused = false; var my = token; step(my); }
+  bar();
+};
+W.fv12Close = stop;
+
+/* the speaker button under every answer now starts the player */
+W.fv10Play = function (b) {
+  var card = b.closest(".card"); if (!card) return;
+  if (playing && b.getAttribute("data-p") === "1") { stop(); b.removeAttribute("data-p"); return; }
+  Array.prototype.forEach.call(document.querySelectorAll('.fvact button[data-p]'), function (x) { x.removeAttribute("data-p"); });
+  b.setAttribute("data-p", "1");
+  begin(cleanText(card));
+};
+
+/* show a speaker icon instead of the triangle */
+function icons() {
+  Array.prototype.forEach.call(document.querySelectorAll('.fvact button[title="Read aloud"]'), function (b) { if (b.textContent !== "🔊") b.textContent = "🔊"; });
+}
+var obs = new MutationObserver(icons);
+obs.observe(document.getElementById("app"), { childList: true, subtree: true });
+icons();
+
+var prev = W.render;
+W.render = function () { prev(); if (view !== "ai" && playing) stop(); else icons(); };
+W.render();
+</script>
+<script type="module">
+/* Funka Host - Funka AI: test the code first. Code in an answer is checked in a safe sandbox; if it fails the AI fixes it before you rely on it */
+var W = window;
+var ADMIN = "animationkongfu@gmail.com";
+var cache = {}, autoCount = 0, lastAutoHash = "";
+
+var st = document.createElement("style");
+st.textContent =
+  ".fvtest{margin-top:10px;padding:8px 12px;border-radius:12px;font-size:13.5px;line-height:1.4;background:#1a2230;color:#9aa6bb}" +
+  ".fvtest.ok{background:#10281b;color:#4ade80}.fvtest.bad{background:#2d1c1c;color:#fca5a5}.fvtest.skip{background:#2a2616;color:#facc15}";
+document.head.appendChild(st);
+
+function hash(s) { var h = 5381; for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0; return String(h); }
+function isAdmin() { try { var u = W.FB && W.FB.auth && W.FB.auth.currentUser; return !!(u && (u.email || "").toLowerCase() === ADMIN); } catch (e) { return false; } }
+
+/* ---------- find and classify the code in an answer ---------- */
+function kind(c) {
+  var t = c.trim();
+  if (/^<!doctype html|^<html[\s>]|<body[\s>]|<script[\s>]|<div[\s>]|<h1[\s>]/i.test(t)) return "html";
+  if (/^[\[{]/.test(t)) { try { JSON.parse(t); return "json"; } catch (e) {} }
+  if (/^\s*(def |class \w+\(|import \w+\s*$|from \w+ import|print\()/m.test(t) && !/[;{]\s*$/m.test(t)) return "python";
+  if (/(^|\n)\s*([.#]?[a-z][\w-]*|\*|body|html)\s*\{[^}]*:[^}]*\}/i.test(t) && !/\b(function|const|let|var|=>)\b/.test(t)) return "css";
+  if (/\b(const|let|var|function|require\(|import |export |=>|console\.log|await )\b/.test(t)) return "js";
+  return "other";
+}
+function blocksOf(card) {
+  return Array.prototype.map.call(card.querySelectorAll("pre"), function (p) { return p.textContent; });
+}
+
+/* ---------- the tests ---------- */
+function syntaxCheck(code) {
+  var src = code.replace(/^\s*import\s[^;]*?from\s+['"][^'"]+['"];?\s*$/gm, "").replace(/^\s*import\s+['"][^'"]+['"];?\s*$/gm, "").replace(/^\s*export\s+default\s+/gm, "").replace(/^\s*export\s+/gm, "");
+  try { new Function(src); return null; } catch (e1) {
+    try { var AF = Object.getPrototypeOf(async function () {}).constructor; new AF(src); return null; } catch (e2) { return e2.message || String(e2); }
+  }
+}
+function testHtml(html, css, js) {
+  return new Promise(function (resolve) {
+    var catcher = '<script>(function(){var P=function(t,m){try{parent.postMessage({fv13:1,t:t,m:String(m).slice(0,300)},"*")}catch(e){}};' +
+      'window.onerror=function(m,s,l){P("err",m+(l?" (line "+l+")":""));};' +
+      'window.addEventListener("unhandledrejection",function(e){P("err","Promise error: "+(e.reason&&e.reason.message||e.reason));});' +
+      'var ce=console.error;console.error=function(){P("err",[].slice.call(arguments).join(" "));ce.apply(console,arguments)};' +
+      'window.addEventListener("load",function(){setTimeout(function(){P("loaded",document.body?document.body.children.length+"/"+(document.body.innerText||"").length:"0/0")},300)});})()<\/script>';
+    var doc = html;
+    if (css) doc = /<\/head>/i.test(doc) ? doc.replace(/<\/head>/i, "<style>" + css + "</style></head>") : "<style>" + css + "</style>" + doc;
+    if (js) doc = /<\/body>/i.test(doc) ? doc.replace(/<\/body>/i, "<script>" + js + "<\/script></body>") : doc + "<script>" + js + "<\/script>";
+    doc = /<head[^>]*>/i.test(doc) ? doc.replace(/<head[^>]*>/i, function (m) { return m + catcher; }) : catcher + doc;
+    var f = document.createElement("iframe"), errs = [], loaded = null, done = false;
+    f.setAttribute("sandbox", "allow-scripts");
+    f.style.cssText = "position:fixed;left:-9999px;top:0;width:360px;height:640px;border:0";
+    var fin = function () { if (done) return; done = true; window.removeEventListener("message", on); f.remove(); resolve({ errs: errs, loaded: loaded }); };
+    var on = function (e) {
+      if (e.source !== f.contentWindow || !e.data || !e.data.fv13) return;
+      if (e.data.t === "err") errs.push(e.data.m); else if (e.data.t === "loaded") { loaded = e.data.m; setTimeout(fin, 700); }
+    };
+    window.addEventListener("message", on);
+    document.body.appendChild(f);
+    f.srcdoc = doc;
+    setTimeout(fin, 4500);
+  });
+}
+async function runTests(blocks) {
+  var k = blocks.map(kind), html = "", css = [], js = [], out = { state: "skip", note: "" }, problems = [], checked = [];
+  blocks.forEach(function (c, i) { if (k[i] === "html" && !html) html = c; else if (k[i] === "css") css.push(c); else if (k[i] === "js") js.push(c); });
+  if (html) {
+    var browserJs = js.filter(function (c) { return !/\brequire\(|\bprocess\.|from\s+['"][^'"]+['"]/.test(c); });
+    var r = await testHtml(html, css.join("\n"), browserJs.join("\n"));
+    checked.push("the web page ran in a sandbox");
+    if (r.errs.length) problems.push(r.errs[0]);
+    else if (r.loaded && /^0\//.test(r.loaded)) problems.push("The page opened but showed nothing on screen.");
+  } else {
+    js.forEach(function (c) { var e = syntaxCheck(c); checked.push("the JavaScript was checked for mistakes"); if (e) problems.push("JavaScript mistake: " + e); });
+  }
+  blocks.forEach(function (c, i) { if (k[i] === "json") { checked.push("the JSON was checked"); } });
+  var untested = blocks.some(function (c, i) { return k[i] === "python"; });
+  if (problems.length) return { state: "bad", note: problems[0] };
+  if (checked.length) return { state: "ok", note: checked.filter(function (x, i, a) { return a.indexOf(x) === i; }).join(", ") + (untested ? ". The Python part could not be run here." : ".") };
+  return untested ? { state: "skip", note: "Python code cannot be run on the phone, so this part is not tested yet." } : { state: "none", note: "" };
+}
+
+/* ---------- show the result under the answer, fix automatically when it fails ---------- */
+function lastCards() { return document.querySelectorAll("#aimsgs > .card:not(.mut)"); }
+function show(card, res) {
+  var old = card.querySelector(".fvtest"); if (old) old.remove();
+  if (res.state === "none") return;
+  var d = document.createElement("div"), cls = res.state === "ok" ? "ok" : res.state === "bad" ? "bad" : res.state === "skip" ? "skip" : "";
+  d.className = "fvtest " + cls;
+  d.textContent = res.state === "testing" ? "🧪 Testing the code before you use it…" :
+    res.state === "ok" ? "✅ Tested: no errors found. " + res.note.charAt(0).toUpperCase() + res.note.slice(1) :
+    res.state === "bad" ? "⚠️ Test found a problem: " + res.note + (res.fixing ? " — fixing it automatically…" : "") :
+    "ℹ️ Not run-tested. " + res.note;
+  var act = card.querySelector(".fvact");
+  if (act) card.insertBefore(d, act); else card.appendChild(d);
+}
+function check() {
+  if (typeof view === "undefined" || view !== "ai") return;
+  var cards = lastCards(); if (!cards.length) return;
+  Array.prototype.forEach.call(cards, function (card, i) {
+    if (card.getAttribute("style") && card.getAttribute("style").indexOf("--warn") > -1) return;
+    var blocks = blocksOf(card); if (!blocks.length) return;
+    var h = hash(blocks.join("\u0001")), c = cache[h];
+    var isLast = i === cards.length - 1;
+    if (c) { if (!card.querySelector(".fvtest")) show(card, c); return; }
+    if (!isLast) return;                                      /* older answers are not tested again */
+    cache[h] = { state: "testing" }; show(card, cache[h]);
+    runTests(blocks).then(function (res) {
+      cache[h] = res;
+      var live = lastCards(), cur = live[live.length - 1];
+      var can = res.state === "bad" && autoCount < (isAdmin() ? 2 : 1) && lastAutoHash !== h;
+      if (can) { res.fixing = true; lastAutoHash = h; }
+      if (cur) show(cur, res);
+      if (can) {
+        autoCount++;
+        var t = document.getElementById("aiin");
+        if (t) { t.value = "Auto-test: the code you gave me has this problem: " + res.note + "\nPlease fix it and send the complete corrected code."; t.dispatchEvent(new Event("input")); W.aiSend && W.aiSend(); }
+      } else if (res.state !== "bad") autoCount = 0;
+    });
+  });
+}
+var timer = null;
+var obs = new MutationObserver(function () { if (timer) clearTimeout(timer); timer = setTimeout(check, 250); });
+obs.observe(document.getElementById("app"), { childList: true, subtree: true });
+
+/* a normal question from the user starts a fresh count */
+var prevSend = W.aiSend;
+W.aiSend = function () {
+  var t = document.getElementById("aiin");
+  if (t && t.value.indexOf("Auto-test:") !== 0) { autoCount = 0; lastAutoHash = ""; }
+  return prevSend.apply(this, arguments);
+};
+
+var prev = W.render;
+W.render = function () { prev(); setTimeout(check, 300); };
+W.render();
+</script>
