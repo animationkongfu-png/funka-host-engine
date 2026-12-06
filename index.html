@@ -1147,7 +1147,8 @@ function pickVoice(l) {
   var p = l.slice(0, 2);
   for (i = 0; i < vs.length; i++) if (vs[i].lang && vs[i].lang.replace("_", "-").toLowerCase().indexOf(l.toLowerCase()) === 0) return vs[i];
   for (i = 0; i < vs.length; i++) if (vs[i].lang && vs[i].lang.toLowerCase().indexOf(p) === 0) return vs[i];
-  return null;
+  for (i = 0; i < vs.length; i++) if (vs[i]["default"]) return vs[i];
+  return vs.length ? vs[0] : null;
 }
 function speakable(t) {
   t = String(t).replace(/```[\s\S]*?```/g, " The code is on your screen. ").replace(/[*_#`>|~]/g, "").replace(/\s+/g, " ").trim();
@@ -1166,13 +1167,16 @@ function speak(text) {
     var l = ttsLang(text), list = chunks(speakable(text)), i = 0;
     try { W.speechSynthesis.cancel(); } catch (e) {}
     speaking = true; paintLive();
+    var first = true;
     var next = function () {
+      if (first) { first = false; return setTimeout(next, 150); }
       if (my !== speakToken || i >= list.length) { if (my === speakToken) { speaking = false; paintLive(); } return done(); }
       var u = new SpeechSynthesisUtterance(list[i++]), fin = false;
-      u.lang = l; var v = pickVoice(l); if (v) u.voice = v;
+      u.lang = l; var v = pickVoice(l); if (v) { u.voice = v; u.lang = v.lang || l; } u.volume = 1; u.rate = 1;
       var go = function () { if (fin) return; fin = true; setTimeout(next, 30); };
-      u.onend = go; u.onerror = go;
-      try { W.speechSynthesis.speak(u); } catch (e) { go(); }
+      u.onend = function () { ldiag.spoke++; go(); };
+      u.onerror = function (e) { ldiag.tts = (e && e.error) || "error"; go(); };
+      try { W.speechSynthesis.resume(); W.speechSynthesis.speak(u); } catch (e) { go(); }
       setTimeout(go, 20000);
     };
     next();
@@ -1291,9 +1295,9 @@ setInterval(function () { if (view === "ai") { steps(); } }, 500);
 /* ---------- composer row: + menu, Speak, Live orb ---------- */
 var dict = false, drec = null, dbase = "", dorig = "", dtries = 0, dstart = 0, dlast = 0, dwatch = null;
 /* the phone repeats the same words in several results; keep only the longest version of each */
-function joinSegs(e) {
+function joinSegs(e, from) {
   var segs = [];
-  for (var i = 0; i < e.results.length; i++) {
+  for (var i = from || 0; i < e.results.length; i++) {
     var t = String(e.results[i][0].transcript || "").trim(); if (!t) continue;
     var p = segs.length ? segs[segs.length - 1] : "";
     if (p && t.toLowerCase().indexOf(p.toLowerCase()) === 0) segs[segs.length - 1] = t; else segs.push(t);
@@ -1409,16 +1413,16 @@ function paintBar() {
 
 /* ---------- LIVE: orb screen ---------- */
 var live = false, muted = false, busy = false, lrec = null, lsilence = 0, lstatus = "", youText = "", aiText = "", lgen = 0, lfinal = "", lcheck = null, recAlt = false;
-var lwait = 2500, autoLang = "en-KE", ldiag = { heard: 0, restarts: 0, err: "" };
-try { var wv = parseInt(localStorage.getItem("funkaWait"), 10); if (wv >= 1000 && wv <= 8000) lwait = wv; } catch (e) {}
-
-function paintLive() {
+var lwait = 2500, autoLang = "en-KE", ldiag = { heard: 0, restarts: 0, err: "", spoke: 0, tts: "" };
+var lst = { heard: false, last: 0, base: "" }, lskip = 0, lastLen = 0, lignore = 0;
+try { var wv = parseInt(localStorage.getItem("funkaWait"), 10); if (wv >= 1000 && wv <= 8000) lwait = wv; } catch (e) {}function paintLive() {
   var o = document.getElementById("lvx"); if (!live || !o) return;
   var mode = busy ? "t" : speaking ? "s" : (!muted && lrec ? "l" : "");
-  var w = document.getElementById("lvo"); if (w) w.className = mode;  var s = document.getElementById("lvs");
+  var w = document.getElementById("lvo"); if (w) w.className = mode;
+  var s = document.getElementById("lvs");
   if (s) s.textContent = lstatus || (busy ? "Thinking…" : speaking ? "Talking… tap the orb to interrupt" : muted ? "Microphone is off" : "Listening…");
   var y = document.getElementById("lvy"); if (y) y.textContent = youText ? "You: " + youText : "";
-  var dg = document.getElementById("lvd"); if (dg) dg.textContent = "mic " + (lrec ? "on" : "off") + " · heard " + ldiag.heard + " · restarts " + ldiag.restarts + (ldiag.err ? " · " + ldiag.err : "");
+  var dg = document.getElementById("lvd"); if (dg) dg.textContent = "mic " + (lrec ? "on" : "off") + " · heard " + ldiag.heard + " · restarts " + ldiag.restarts + (ldiag.err ? " · " + ldiag.err : "") + " · voice spoke " + ldiag.spoke + (ldiag.tts ? " · " + ldiag.tts : "");
   var a = document.getElementById("lva"); if (a) a.textContent = aiText;
   var m = document.getElementById("lvm"); if (m) { m.className = "lb" + (muted ? " off" : ""); m.textContent = muted ? "🔇" : "🎤"; }
   var c = document.getElementById("lvc"); if (c) c.className = "lb" + (pendingImage ? " on" : "");
@@ -1427,7 +1431,7 @@ function openLive() {
   if (live || !ta()) return;
   if (dict) { dict = false; try { drec.stop(); } catch (e) {} }
   closeMenu();
-  live = true; muted = false; busy = false; lsilence = 0; lstatus = ""; youText = ""; aiText = ""; lgen++; recAlt = false; ldiag = { heard: 0, restarts: 0, err: "" };
+  live = true; muted = false; busy = false; lsilence = 0; lstatus = ""; youText = ""; aiText = ""; lgen++; recAlt = false; ldiag = { heard: 0, restarts: 0, err: "", spoke: 0, tts: "" }; lst = { heard: false, last: 0, base: "" }; lskip = 0; lastLen = 0; lignore = 0;
   var o = document.createElement("div"); o.id = "lvx";
   o.innerHTML =
     '<div style="flex:1"></div>' +
@@ -1515,15 +1519,20 @@ W.fv10Sound = function () { soundOn = !soundOn; save("funkaSound", soundOn ? "1"
 function recLang() { return lang === "auto" ? autoLang : lang; }
 
 function liveListen(carry, lastAt) {
-  if (!live || muted || busy || speaking || lrec) return;
+  if (!live || muted || lrec) return;
   if (!SR) { lstatus = "Voice is not available on this browser."; paintLive(); return; }
-  var gen = lgen, r = new SR(), last = lastAt || Date.now(), heard = !!carry, mine = false, base = carry || "", t0 = Date.now();
-  lrec = r; lfinal = base;
+  var gen = lgen, r = new SR(), t0 = Date.now();
+  lst = { heard: !!carry, last: lastAt || Date.now(), base: carry || "" };
+  lskip = 0; lastLen = 0;
+  lrec = r; lfinal = lst.base;
   r.lang = recLang(); r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
   r.onresult = function (e) {
-    var s = joinSegs(e);
+    lastLen = e.results.length;
+    /* while Funka AI thinks or talks the microphone stays open but its words are ignored (no extra start sounds) */
+    if (busy || speaking || Date.now() < lignore) return;
+    var s = joinSegs(e, lskip);
     if (!s) return;
-    lfinal = (base + " " + s).trim(); heard = true; last = Date.now(); lsilence = 0; lstatus = ""; ldiag.heard++; youText = lfinal; paintLive();
+    lfinal = (lst.base + " " + s).trim(); lst.heard = true; lst.last = Date.now(); lsilence = 0; lstatus = ""; ldiag.heard++; youText = lfinal; paintLive();
   };
   r.onerror = function (e) {
     var c = (e && e.error) || ""; ldiag.err = c;
@@ -1537,21 +1546,27 @@ function liveListen(carry, lastAt) {
     if (gen !== lgen || r !== lrec) return;
     lrec = null;
     if (lcheck) { clearInterval(lcheck); lcheck = null; }
+    if (busy || speaking) return;                       /* the answer loop starts listening again by itself */
     /* the phone cut the microphone while you were thinking: keep your words and keep listening */
-    if (!mine && lfinal && Date.now() - last < lwait - 300 && !muted) {
-      var keep = lfinal, at = last; ldiag.restarts++;
+    if (lfinal && Date.now() - lst.last < lwait - 300 && !muted) {
+      var keep = lfinal, at = lst.last; ldiag.restarts++;
       return setTimeout(function () { if (gen === lgen) liveListen(keep, at); }, 60);
     }
-    finishTurn(lfinal);
+    if (lfinal) return finishTurn(lfinal);
+    finishTurn("");
   };
   try { r.start(); } catch (e) { lrec = null; setTimeout(function () { if (gen === lgen) liveListen(carry, lastAt); }, 500); return; }
   if (lcheck) clearInterval(lcheck);
   lcheck = setInterval(function () {
     if (gen !== lgen || r !== lrec) { clearInterval(lcheck); lcheck = null; return; }
-    /* you stopped talking for the chosen time: now answer */
-    if (heard && Date.now() - last > lwait) { clearInterval(lcheck); lcheck = null; mine = true; try { r.stop(); } catch (e) {} return; }
+    if (busy || speaking) return;
+    /* you stopped talking for the chosen time: answer now, the microphone stays open */
+    if (lst.heard && Date.now() - lst.last > lwait) {
+      var said = lfinal; lst.heard = false; lskip = lastLen; lst.base = ""; lfinal = "";
+      finishTurn(said); return;
+    }
     /* a microphone that heard nothing for a long time is restarted quietly */
-    if (!heard && Date.now() - t0 > 20000) { clearInterval(lcheck); lcheck = null; try { r.abort(); } catch (e) {} }
+    if (!lst.heard && Date.now() - t0 > 25000) { clearInterval(lcheck); lcheck = null; try { r.abort(); } catch (e) {} setTimeout(function () { if (gen === lgen && !lrec && !busy && !speaking) liveListen(); }, 100); }
   }, 250);
   paintLive();
 }
@@ -1566,7 +1581,7 @@ async function finishTurn(said) {
   }
   if (!said && pendingImage) said = "Please look at my screenshot and tell me what to do.";
   if (lang === "auto") autoLang = isSw(said) ? "sw-KE" : "en-KE";
-  lsilence = 0; busy = true; aiText = ""; lstatus = ""; paintLive();
+  lsilence = 0; busy = true; aiText = ""; lstatus = ""; youText = said; paintLive();
   var gen = lgen;
   if (!ta()) { closeLive(); return; }
   setText(said);
@@ -1574,11 +1589,12 @@ async function finishTurn(said) {
   try { await W.aiSend(); } catch (e) {}
   liveHint = false;
   if (gen !== lgen || !live) return;
-  busy = false;
   var reply = lastReply();
-  aiText = reply; youText = said; paintLive();
-  if (soundOn && reply) await speak(reply);
+  aiText = reply; paintLive();            /* the words appear first ... */
+  busy = false;
+  if (soundOn && reply) await speak(reply);   /* ... and are spoken at the same time */
   if (gen !== lgen || !live) return;
+  lignore = Date.now() + 900; lst.heard = false; lst.base = ""; lfinal = ""; lskip = lastLen;
   paintLive();
   if (!muted) setTimeout(liveListen, 200);
 }
@@ -1641,7 +1657,8 @@ function voicePick(l) {
   var p = l.slice(0, 2);
   for (i = 0; i < vs.length; i++) if (vs[i].lang && vs[i].lang.replace("_", "-").toLowerCase().indexOf(l.toLowerCase()) === 0) return vs[i];
   for (i = 0; i < vs.length; i++) if (vs[i].lang && vs[i].lang.toLowerCase().indexOf(p) === 0) return vs[i];
-  return null;
+  for (i = 0; i < vs.length; i++) if (vs[i]["default"]) return vs[i];
+  return vs.length ? vs[0] : null;
 }
 function lang(t) { var l = get("funkaLang10", "auto"); return l === "auto" ? (isSw(t) ? "sw-KE" : "en-KE") : l; }
 function cleanText(card) {
@@ -1678,14 +1695,14 @@ function step(my) {
   if (idx >= list.length) { stop(); return; }
   var text = list[idx], u;
   try { u = new SpeechSynthesisUtterance(text); } catch (e) { stop(); return; }
-  var l = lang(text); u.lang = l; var v = voicePick(l); if (v) u.voice = v;
+  var l = lang(text); u.lang = l; var v = voicePick(l); if (v) { u.voice = v; u.lang = v.lang || l; } u.volume = 1;
   var fin = false, go = function () {
     if (fin || my !== token) return; fin = true;
     if (paused) return;                       /* paused: stay on this piece */
     doneChars += text.length; idx++; setTimeout(function () { step(my); }, 30);
   };
   u.onend = go; u.onerror = function () { if (!paused) go(); };
-  try { W.speechSynthesis.speak(u); } catch (e) { go(); return; }
+  try { W.speechSynthesis.resume(); W.speechSynthesis.speak(u); } catch (e) { go(); return; }
   setTimeout(function () { if (!fin && my === token && !paused) go(); }, 20000);
 }
 function stop() {
