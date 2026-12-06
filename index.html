@@ -1090,16 +1090,20 @@ st.textContent =
 document.head.appendChild(st);
 
 /* ---------- send the screenshot with the next message + remember when a request started (for the steps) ---------- */
-var reqStart = 0, reqImage = false;
+var reqStart = 0, reqImage = false, liveHint = false;
 var realFetch = W.fetch.bind(W);
 W.fetch = function (url, opts) {
   try {
     if (String(url) === AI_URL && opts && typeof opts.body === "string") {
       reqStart = Date.now(); reqImage = !!pendingImage;
-      if (pendingImage) {
-        var b = JSON.parse(opts.body); b.image = pendingImage;
+      if (pendingImage || liveHint) {
+        var b = JSON.parse(opts.body);
+        if (pendingImage) { b.image = pendingImage; pendingImage = null; setTimeout(function () { paintBar(); paintLive(); }, 0); }
+        if (liveHint && b.messages && b.messages.length) {
+          var lm = b.messages[b.messages.length - 1];
+          lm.content = "(This is a live voice chat. Reply like a friendly person talking: 1 to 3 short sentences, no lists, no code unless I ask for it.) " + lm.content;
+        }
         opts = Object.assign({}, opts, { body: JSON.stringify(b) });
-        pendingImage = null; setTimeout(function () { paintBar(); paintLive(); }, 0);
       }
     }
   } catch (e) {}
@@ -1285,7 +1289,7 @@ function steps() {
 setInterval(function () { if (view === "ai") { steps(); } }, 500);
 
 /* ---------- composer row: + menu, Speak, Live orb ---------- */
-var dict = false, drec = null, dbase = "", dorig = "", dtries = 0, dstart = 0;
+var dict = false, drec = null, dbase = "", dorig = "", dtries = 0, dstart = 0, dlast = 0, dwatch = null;
 /* the phone repeats the same words in several results; keep only the longest version of each */
 function joinSegs(e) {
   var segs = [];
@@ -1301,13 +1305,13 @@ function dictStart() {
   var r = new SR(); drec = r;
   r.lang = lang === "auto" ? "en-KE" : lang; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
   var got = false;
-  r.onresult = function (e) { got = true; dtries = 0; setText((dbase + " " + joinSegs(e)).trim()); hot(); };
+  r.onresult = function (e) { got = true; dtries = 0; dlast = Date.now(); setText((dbase + " " + joinSegs(e)).trim()); hot(); };
   r.onerror = function (e) { if (e && (e.error === "not-allowed" || e.error === "service-not-allowed")) { alert("Please allow the microphone for this app (phone Settings, Apps, Funka Host, Permissions, Microphone)."); dict = false; } };
   r.onend = function () {
     if (r !== drec) return;
     if (got) dbase = (ta() ? ta().value : dbase);
     /* a pause never ends dictation: listen again until the user taps cancel, stop or send */
-    if (dict && view === "ai" && ta() && Date.now() - dstart < 600000) setTimeout(function () { if (dict && r === drec) dictStart(); }, got ? 150 : 350);
+    if (dict && view === "ai" && ta() && Date.now() - dstart < 600000) setTimeout(function () { if (dict && r === drec) dictStart(); }, got ? 40 : 200);
     else { dict = false; paintBar(); }
   };
   try { r.start(); } catch (e) {
@@ -1323,14 +1327,22 @@ function hot() {
   w.classList.add("hot"); if (hotT) clearTimeout(hotT);
   hotT = setTimeout(function () { var x = document.getElementById("fvwave"); if (x) x.classList.remove("hot"); }, 900);
 }
-function endDict() { dict = false; try { if (drec) drec.stop(); } catch (e) {} }
+function endDict() { dict = false; if (dwatch) { clearInterval(dwatch); dwatch = null; } try { if (drec) drec.stop(); } catch (e) {} }
+/* if the phone's microphone goes silent without telling us, wake it up again */
+function dictWatch() {
+  if (dwatch) clearInterval(dwatch);
+  dwatch = setInterval(function () {
+    if (!dict) { clearInterval(dwatch); dwatch = null; return; }
+    if (Date.now() - dlast > 12000) { dlast = Date.now(); try { if (drec) drec.abort(); } catch (e) {} }
+  }, 3000);
+}
 W.fv10RecCancel = function () { endDict(); setText(dorig); paintBar(); };
 W.fv10RecStop = function () { endDict(); paintBar(); var t = ta(); if (t) t.focus(); };
 W.fv10RecSend = function () { endDict(); var t = ta(); paintBar(); if (t && t.value.trim()) W.aiSend(); };
 W.fv10Speak = function () {
-  if (dict) { dict = false; try { drec.stop(); } catch (e) {} paintBar(); return; }
+  if (dict) { endDict(); paintBar(); return; }
   if (!ta()) return;
-  dict = true; dtries = 0; dstart = Date.now(); dbase = ta().value.trim(); dorig = dbase; dictStart();
+  dict = true; dtries = 0; dstart = Date.now(); dlast = Date.now(); dbase = ta().value.trim(); dorig = dbase; dictStart(); dictWatch();
 };
 W.fv10Menu = function () {
   var m = document.getElementById("fvmenu");
@@ -1397,14 +1409,16 @@ function paintBar() {
 
 /* ---------- LIVE: orb screen ---------- */
 var live = false, muted = false, busy = false, lrec = null, lsilence = 0, lstatus = "", youText = "", aiText = "", lgen = 0, lfinal = "", lcheck = null, recAlt = false;
+var lwait = 2500, autoLang = "en-KE", ldiag = { heard: 0, restarts: 0, err: "" };
+try { var wv = parseInt(localStorage.getItem("funkaWait"), 10); if (wv >= 1000 && wv <= 8000) lwait = wv; } catch (e) {}
 
 function paintLive() {
   var o = document.getElementById("lvx"); if (!live || !o) return;
   var mode = busy ? "t" : speaking ? "s" : (!muted && lrec ? "l" : "");
-  var w = document.getElementById("lvo"); if (w) w.className = mode;
-  var s = document.getElementById("lvs");
+  var w = document.getElementById("lvo"); if (w) w.className = mode;  var s = document.getElementById("lvs");
   if (s) s.textContent = lstatus || (busy ? "Thinking…" : speaking ? "Talking… tap the orb to interrupt" : muted ? "Microphone is off" : "Listening…");
   var y = document.getElementById("lvy"); if (y) y.textContent = youText ? "You: " + youText : "";
+  var dg = document.getElementById("lvd"); if (dg) dg.textContent = "mic " + (lrec ? "on" : "off") + " · heard " + ldiag.heard + " · restarts " + ldiag.restarts + (ldiag.err ? " · " + ldiag.err : "");
   var a = document.getElementById("lva"); if (a) a.textContent = aiText;
   var m = document.getElementById("lvm"); if (m) { m.className = "lb" + (muted ? " off" : ""); m.textContent = muted ? "🔇" : "🎤"; }
   var c = document.getElementById("lvc"); if (c) c.className = "lb" + (pendingImage ? " on" : "");
@@ -1413,13 +1427,14 @@ function openLive() {
   if (live || !ta()) return;
   if (dict) { dict = false; try { drec.stop(); } catch (e) {} }
   closeMenu();
-  live = true; muted = false; busy = false; lsilence = 0; lstatus = ""; youText = ""; aiText = ""; lgen++; recAlt = false;
+  live = true; muted = false; busy = false; lsilence = 0; lstatus = ""; youText = ""; aiText = ""; lgen++; recAlt = false; ldiag = { heard: 0, restarts: 0, err: "" };
   var o = document.createElement("div"); o.id = "lvx";
   o.innerHTML =
     '<div style="flex:1"></div>' +
     '<div id="lvo" onclick="fv10Interrupt()"></div>' +
     '<div id="lvs" style="margin-top:34px;font-size:16px;color:#9aa6bb;text-align:center;padding:0 20px"></div>' +
     '<div id="lvy" style="margin-top:10px;font-size:16px;color:#e8edf5;text-align:center;padding:0 24px;max-height:60px;overflow:auto"></div>' +
+    '<div id="lvd" style="margin-top:6px;font-size:11px;color:#5f6b80;text-align:center"></div>' +
     '<div id="lva" style="flex:1;overflow:auto;width:100%;box-sizing:border-box;padding:12px 24px;font-size:14px;line-height:1.5;color:#8c97ab;text-align:center"></div>' +
     '<div style="display:flex;gap:20px;align-items:center;justify-content:center;padding:10px 0 34px">' +
     '<button class="lb" onclick="fv10Sheet(true)">⚙️</button>' +
@@ -1435,7 +1450,8 @@ function closeLive() {
   live = false; lgen++;
   try { if (lrec) { var r = lrec; lrec = null; r.onend = null; r.abort(); } } catch (e) {}
   if (lcheck) { clearInterval(lcheck); lcheck = null; }
-  stopSpeaking();  var o = document.getElementById("lvx"); if (o) o.remove();
+  stopSpeaking();
+  var o = document.getElementById("lvx"); if (o) o.remove();
 }
 W.fv10Live = openLive;
 W.fv10Close = closeLive;
@@ -1458,6 +1474,7 @@ W.fv10Sheet = function (show) {
     '<button class="row" onclick="fv10Voices()">🔊 Voice<span>' + (cur ? cur.name : "Phone default") + ' ›</span></button>' +
     '<button class="row" onclick="fv10LangPick()">🌐 Language<span>' + langName(lang) + ' ›</span></button>' +
     '<button class="row" onclick="fv10Sound()">🔈 Speak answers<span>' + (soundOn ? "On" : "Off (text only)") + '</span></button>' +
+    '<button class="row" onclick="fv10WaitPick()">⏱️ Wait after I stop talking<span>' + (lwait / 1000) + ' s ›</span></button>' +
     '<button class="row" style="justify-content:center;border:0;color:#9aa6bb" onclick="fv10Sheet(false)">Close</button>';
   s.style.display = "block";
 };
@@ -1485,40 +1502,56 @@ W.fv10LangPick = function () {
   s.innerHTML = '<div style="text-align:center;font-weight:600;font-size:18px;margin:6px 0 12px;color:#fff">Language</div>' + row("auto") + row("en-KE") + row("sw-KE") +
     '<button class="row" style="justify-content:center;border:0;color:#9aa6bb" onclick="fv10Sheet(true)">Back</button>';
 };
+W.fv10WaitPick = function () {
+  var s = document.getElementById("lvsheet");
+  var row = function (ms, name) { return '<button class="row" onclick="fv10Wait(' + ms + ')">' + name + '<span>' + (lwait === ms ? "✓" : (ms / 1000) + " s") + '</span></button>'; };
+  s.innerHTML = '<div style="text-align:center;font-weight:600;font-size:18px;margin:6px 0 12px;color:#fff">Wait after I stop talking</div>' + row(1500, "Quick") + row(2500, "Normal") + row(4000, "Long (I think a lot)") + row(6000, "Very long") +
+    '<button class="row" style="justify-content:center;border:0;color:#9aa6bb" onclick="fv10Sheet(true)">Back</button>';
+};
+W.fv10Wait = function (ms) { lwait = ms; save("funkaWait", String(ms)); fv10WaitPick(); };
 W.fv10Lang = function (v) { lang = v; save("funkaLang10", v); recAlt = false; if (lrec) { try { lrec.abort(); } catch (e) {} } fv10Sheet(true); };
 W.fv10Sound = function () { soundOn = !soundOn; save("funkaSound", soundOn ? "1" : "0"); if (!soundOn) stopSpeaking(); fv10Sheet(true); };
 
-function recLang() { return lang === "auto" ? (recAlt ? "sw-KE" : "en-KE") : lang; }
+function recLang() { return lang === "auto" ? autoLang : lang; }
 
 function liveListen(carry, lastAt) {
   if (!live || muted || busy || speaking || lrec) return;
   if (!SR) { lstatus = "Voice is not available on this browser."; paintLive(); return; }
-  var gen = lgen, r = new SR(), last = lastAt || Date.now(), heard = !!carry, mine = false, base = carry || "";
+  var gen = lgen, r = new SR(), last = lastAt || Date.now(), heard = !!carry, mine = false, base = carry || "", t0 = Date.now();
   lrec = r; lfinal = base;
   r.lang = recLang(); r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
   r.onresult = function (e) {
     var s = joinSegs(e);
-    lfinal = (base + " " + s).trim(); heard = true; last = Date.now(); lsilence = 0; youText = lfinal; paintLive();
+    if (!s) return;
+    lfinal = (base + " " + s).trim(); heard = true; last = Date.now(); lsilence = 0; lstatus = ""; ldiag.heard++; youText = lfinal; paintLive();
   };
   r.onerror = function (e) {
-    if (e && (e.error === "not-allowed" || e.error === "service-not-allowed")) {
-      lrec = null; muted = true; lstatus = "Please allow the microphone in phone Settings, Apps, Funka Host, Permissions."; paintLive();
+    var c = (e && e.error) || ""; ldiag.err = c;
+    if (c === "not-allowed" || c === "service-not-allowed") {
+      lrec = null; muted = true; lstatus = "Please allow the microphone in phone Settings, Apps, Funka Host, Permissions."; paintLive(); return;
     }
+    if (c === "network") lstatus = "The voice service needs internet. Check your data or Wi-Fi.";
+    paintLive();
   };
   r.onend = function () {
     if (gen !== lgen || r !== lrec) return;
     lrec = null;
     if (lcheck) { clearInterval(lcheck); lcheck = null; }
-    /* the phone cut the microphone during a thinking pause: keep what was said and listen again */
-    if (!mine && lfinal && Date.now() - last < 3000 && !muted) { var keep = lfinal, at = last; return setTimeout(function () { if (gen === lgen) liveListen(keep, at); }, 150); }
+    /* the phone cut the microphone while you were thinking: keep your words and keep listening */
+    if (!mine && lfinal && Date.now() - last < lwait - 300 && !muted) {
+      var keep = lfinal, at = last; ldiag.restarts++;
+      return setTimeout(function () { if (gen === lgen) liveListen(keep, at); }, 60);
+    }
     finishTurn(lfinal);
   };
-  try { r.start(); } catch (e) { lrec = null; setTimeout(function () { if (gen === lgen) liveListen(carry, lastAt); }, 600); return; }
+  try { r.start(); } catch (e) { lrec = null; setTimeout(function () { if (gen === lgen) liveListen(carry, lastAt); }, 500); return; }
   if (lcheck) clearInterval(lcheck);
   lcheck = setInterval(function () {
     if (gen !== lgen || r !== lrec) { clearInterval(lcheck); lcheck = null; return; }
-    /* wait 3.5 seconds of real silence before sending, so a pause to remember a word is fine */
-    if (heard && Date.now() - last > 3500) { clearInterval(lcheck); lcheck = null; mine = true; try { r.stop(); } catch (e) {} }
+    /* you stopped talking for the chosen time: now answer */
+    if (heard && Date.now() - last > lwait) { clearInterval(lcheck); lcheck = null; mine = true; try { r.stop(); } catch (e) {} return; }
+    /* a microphone that heard nothing for a long time is restarted quietly */
+    if (!heard && Date.now() - t0 > 20000) { clearInterval(lcheck); lcheck = null; try { r.abort(); } catch (e) {} }
   }, 250);
   paintLive();
 }
@@ -1527,16 +1560,19 @@ async function finishTurn(said) {
   if (!live) return;
   said = (said || "").trim();
   if (!said && !pendingImage) {
-    if (lang === "auto") recAlt = !recAlt;           /* in Auto, try the other language next */
-    if (++lsilence >= 8) { muted = true; lstatus = "I stopped listening. Tap the microphone to continue."; paintLive(); return; }
-    return setTimeout(liveListen, 300);
+    ldiag.restarts++;
+    if (++lsilence >= 12) { muted = true; lstatus = "I stopped listening. Tap the microphone to continue."; paintLive(); return; }
+    return setTimeout(liveListen, 200);
   }
   if (!said && pendingImage) said = "Please look at my screenshot and tell me what to do.";
-  lsilence = 0; busy = true; aiText = ""; paintLive();
+  if (lang === "auto") autoLang = isSw(said) ? "sw-KE" : "en-KE";
+  lsilence = 0; busy = true; aiText = ""; lstatus = ""; paintLive();
   var gen = lgen;
   if (!ta()) { closeLive(); return; }
   setText(said);
+  liveHint = true;
   try { await W.aiSend(); } catch (e) {}
+  liveHint = false;
   if (gen !== lgen || !live) return;
   busy = false;
   var reply = lastReply();
@@ -1544,7 +1580,7 @@ async function finishTurn(said) {
   if (soundOn && reply) await speak(reply);
   if (gen !== lgen || !live) return;
   paintLive();
-  if (!muted) setTimeout(liveListen, 250);
+  if (!muted) setTimeout(liveListen, 200);
 }
 
 W.fv10LiveShot = function () {
