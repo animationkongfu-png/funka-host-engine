@@ -1,493 +1,473 @@
-<!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0f172a">
-<link rel="manifest" href="manifest.json">
-<title>Funka Host</title>
-<style>
-:root{--bg:#0f172a;--card:#1e293b;--line:#334155;--txt:#f1f5f9;--mut:#94a3b8;--acc:#22c55e;--bad:#ef4444;--warn:#f59e0b}
-*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
-body{background:var(--bg);color:var(--txt);font:15px system-ui,sans-serif;padding-bottom:76px}
-header{padding:16px;font-weight:700;font-size:18px;display:flex;justify-content:space-between;align-items:center}
-header small{color:var(--mut);font-weight:400;font-size:12px}
-main{padding:0 14px 14px;max-width:640px;margin:auto}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
-h2{font-size:16px;margin-bottom:8px}
-input,select,textarea{width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:10px;padding:12px;margin:5px 0;font:inherit}
-button,.btn{background:var(--acc);color:#06240f;border:0;border-radius:10px;padding:11px 14px;font:inherit;font-weight:700;cursor:pointer;text-decoration:none;display:inline-block}
-button.g,.btn.g{background:var(--line);color:var(--txt)}button.r{background:var(--bad);color:#fff}button.w{background:var(--warn)}
-.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.row>*{flex:1;text-align:center}
-.pill{font-size:11px;padding:3px 8px;border-radius:99px;background:var(--line)}
-.on{background:#14532d;color:#86efac}.off{background:#450a0a;color:#fca5a5}.mid{background:#451a03;color:#fcd34d}
-.mut{color:var(--mut);font-size:13px}
-pre{background:#020617;border-radius:10px;padding:10px;max-height:220px;overflow:auto;font-size:12px;color:#86efac;white-space:pre-wrap}
-nav{position:fixed;bottom:0;left:0;right:0;background:var(--card);border-top:1px solid var(--line);display:flex;padding-bottom:env(safe-area-inset-bottom)}
-nav button{flex:1;background:none;color:var(--mut);border-radius:0;padding:12px 2px;font-size:12px;font-weight:500}
-nav button.a{color:var(--acc)}
-.top{display:flex;justify-content:space-between;align-items:center}
-.note{background:#172554;border:1px solid #1e40af;border-radius:10px;padding:10px;margin-bottom:12px;font-size:13px}
-</style></head><body>
-<header><span>⚡ Funka Host <small>Hosting Engine</small></span><span id="who" class="mut"></span></header>
-<main id="app"></main>
-<nav id="nav"></nav>
-<script>
-/* ===== EDIT THIS SECTION WITH YOUR OWN DETAILS ===== */
-const CFG={
-  ADMIN_EMAIL:"animationkongfu@gmail.com",
-  WHATSAPP:"254728768689",
-  MPESA:"0746420475",
-  TELEGRAM:"FankaHostEngineBot",
-  TIKTOK:"https://tiktok.com/@fanka.kernel",
-  FACEBOOK:"https://facebook.com/FarhanKongFu",
-  YOUTUBE:"https://youtube.com/@AnonymousKongfu",
-  PLANS:{
-    free:{name:"Free",price:0,bots:1,ram:"128 MB"},
-    basic:{name:"Basic",price:200,bots:3,ram:"256 MB"},
-    pro:{name:"Pro",price:500,bots:10,ram:"512 MB"}
-  }
-};
-const TEMPLATES=[
-  {id:"wa",name:"WhatsApp Bot",ico:"💬"},
-  {id:"tg",name:"Telegram Bot",ico:"✈️"},
-  {id:"dc",name:"Discord Bot",ico:"🎮"}
-];
-const READY=[
-  {id:"r1",name:"Auto-Reply Bot",ico:"🤖",desc:"Replies to common questions"},
-  {id:"r2",name:"Group Manager",ico:"🛡️",desc:"Welcome, anti-spam, rules"},
-  {id:"r3",name:"Music & Media Bot",ico:"🎵",desc:"Search and send media"}
-];
-const db={
-  get(k,d){try{return JSON.parse(localStorage.getItem("fh_"+k))??d}catch(e){return d}},
-  set(k,v){localStorage.setItem("fh_"+k,JSON.stringify(v))}
-};
-const $=s=>document.querySelector(s);
-const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const uid=()=>Math.random().toString(36).slice(2,10);
-const now=()=>new Date().toLocaleTimeString();
-async function hash(t){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(t));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}
-
-let view="home",sel=null,authMode="login";
-const me=()=>{const e=db.get("session",null);return db.get("users",[]).find(u=>u.email===e)||null};
-const isAdmin=u=>u&&u.email===CFG.ADMIN_EMAIL.toLowerCase();
-function plan(u){ if(u.plan!=="free"&&u.expires&&Date.now()>u.expires){u.plan="free";save(u)} return CFG.PLANS[u.plan]||CFG.PLANS.free }
-function save(u){const us=db.get("users",[]);const i=us.findIndex(x=>x.email===u.email);us[i]=u;db.set("users",us)}
-const myBots=u=>db.get("bots",[]).filter(b=>b.owner===u.email);
-function saveBot(b){const bs=db.get("bots",[]);const i=bs.findIndex(x=>x.id===b.id);i<0?bs.push(b):bs[i]=b;db.set("bots",bs)}
-
-async function doAuth(){
-  const email=$("#em").value.trim().toLowerCase(),pw=$("#pw").value;
-  if(!email.includes("@")||pw.length<6)return alert("Enter a valid email and a password of 6+ characters.");
-  const us=db.get("users",[]),h=await hash(pw);
-  if(authMode==="signup"){
-    if(us.find(u=>u.email===email))return alert("Account already exists.");
-    us.push({email,pw:h,plan:"free",expires:0,banned:false,joined:Date.now()});db.set("users",us);
-  }else{
-    const u=us.find(x=>x.email===email&&x.pw===h);
-    if(!u)return alert("Wrong email or password.");
-    if(u.banned)return alert("This account is suspended. Contact support.");
-  }
-  db.set("session",email);view="home";render();
-}
-function logout(){db.set("session",null);view="home";render()}
-
-function createBot(tpl,name){
-  const u=me(),p=plan(u);
-  if(myBots(u).length>=p.bots)return alert("Your "+p.name+" plan allows "+p.bots+" bot(s). Upgrade to add more.");
-  const b={id:uid(),owner:u.email,name:name||"My Bot",tpl,status:"offline",auto:true,logs:["["+now()+"] Bot created"],files:[]};
-  saveBot(b);sel=b.id;view="bot";render();
-}
-function setStatus(id,action){
-  const b=db.get("bots",[]).find(x=>x.id===id);
-  if(action==="stop"){b.status="offline";b.logs.push("["+now()+"] Stopped");saveBot(b);return render()}
-  b.status="starting";b.logs.push("["+now()+"] "+(action==="restart"?"Restarting":"Starting")+"...");saveBot(b);render();
-  setTimeout(()=>{const c=db.get("bots",[]).find(x=>x.id===id);if(!c||c.status!=="starting")return;
-    c.status="online";c.logs.push("["+now()+"] Online (demo mode: connect the Engine server for real hosting)");saveBot(c);render()},1200);
-}
-function toggleAuto(id){const b=db.get("bots",[]).find(x=>x.id===id);b.auto=!b.auto;saveBot(b);render()}
-function delBot(id){if(!confirm("Delete this bot?"))return;db.set("bots",db.get("bots",[]).filter(b=>b.id!==id));view="home";render()}
-function upload(id,inp){
-  const b=db.get("bots",[]).find(x=>x.id===id);
-  [...inp.files].forEach(f=>{b.files.push({name:f.name,size:f.size});b.logs.push("["+now()+"] Uploaded "+f.name)});
-  saveBot(b);render();
-}
-function delFile(id,i){const b=db.get("bots",[]).find(x=>x.id===id);b.files.splice(i,1);saveBot(b);render()}
-
-function submitPay(pl){
-  const code=$("#code").value.trim().toUpperCase();
-  if(code.length<8)return alert("Enter the M-Pesa confirmation code (e.g. QWE1R2T3Y4).");
-  const u=me(),ps=db.get("pays",[]);
-  ps.push({id:uid(),email:u.email,plan:pl,code,status:"pending",at:Date.now()});db.set("pays",ps);
-  alert("Sent! The admin will activate your plan shortly.");view="home";render();
-}
-function decide(id,ok){
-  const ps=db.get("pays",[]),p=ps.find(x=>x.id===id);p.status=ok?"approved":"rejected";db.set("pays",ps);
-  if(ok){const us=db.get("users",[]),u=us.find(x=>x.email===p.email);u.plan=p.plan;u.expires=Date.now()+30*864e5;db.set("users",us)}
-  render();
-}
-function ban(email){const us=db.get("users",[]),u=us.find(x=>x.email===email);u.banned=!u.banned;db.set("users",us);render()}
-function announce(){db.set("announce",$("#ann").value);alert("Announcement saved.");render()}
-
-const badge=s=>'<span class="pill '+(s==="online"?"on":s==="starting"?"mid":"off")+'">'+s+'</span>';
-function vAuth(){return `<div class="card"><h2>${authMode==="login"?"Welcome back":"Create your account"}</h2>
-<input id="em" type="email" placeholder="Email" autocomplete="email">
-<input id="pw" type="password" placeholder="Password (6+ characters)">
-<div class="row"><button onclick="doAuth()">${authMode==="login"?"Log in":"Sign up"}</button></div>
-<p class="mut" style="margin-top:10px;text-align:center" onclick="authMode=authMode==='login'?'signup':'login';render()">${authMode==="login"?"New here? Sign up":"Have an account? Log in"}</p></div>`}
-
-function vHome(u){
-  const p=plan(u),bs=myBots(u),an=db.get("announce","");
-  return (an?`<div class="note">📢 ${esc(an)}</div>`:"")+
-  `<div class="card"><div class="top"><div><h2>${esc(p.name)} plan</h2><span class="mut">${bs.length}/${p.bots} bots · ${p.ram} RAM each</span></div>
-  <button class="g" onclick="view='plans';render()">Upgrade</button></div></div>
-  <div class="top"><h2>My bots</h2><button onclick="view='new';render()">+ New</button></div>`+
-  (bs.length?bs.map(b=>`<div class="card" onclick="sel='${b.id}';view='bot';render()"><div class="top"><b>${esc(b.name)}</b>${badge(b.status)}</div>
-  <span class="mut">${TEMPLATES.find(t=>t.id===b.tpl)?.name||"Ready-made bot"}</span></div>`).join(""):`<div class="card mut">No bots yet. Tap “+ New” to deploy your first one.</div>`);
-}
-
-function vNew(){return `<div class="card"><h2>Bring your own bot</h2><input id="bn" placeholder="Bot name">
-${TEMPLATES.map(t=>`<div class="row"><button class="g" onclick="createBot('${t.id}',$('#bn').value)">${t.ico} ${t.name}</button></div>`).join("")}</div>
-<div class="card"><h2>Ready-made bots</h2>${READY.map(r=>`<div class="top" style="margin:10px 0"><div><b>${r.ico} ${r.name}</b><div class="mut">${r.desc}</div></div>
-<button onclick="createBot('${r.id}','${r.name}')">Deploy</button></div>`).join("")}</div>`}
-
-function vBot(u){
-  const b=db.get("bots",[]).find(x=>x.id===sel);if(!b||b.owner!==u.email){view="home";return vHome(u)}
-  return `<div class="top"><button class="g" onclick="view='home';render()">← Back</button>${badge(b.status)}</div>
-  <div class="card" style="margin-top:12px"><h2>${esc(b.name)}</h2>
-  <div class="row"><button onclick="setStatus('${b.id}','start')">▶ Start</button><button class="w" onclick="setStatus('${b.id}','restart')">⟳ Restart</button><button class="r" onclick="setStatus('${b.id}','stop')">■ Stop</button></div>
-  <div class="top" style="margin-top:12px"><span>Auto-restart on crash</span><button class="g" onclick="toggleAuto('${b.id}')">${b.auto?"ON":"OFF"}</button></div></div>
-  <div class="card"><h2>Live console</h2><pre>${esc(b.logs.slice(-40).join("\n"))}</pre></div>
-  <div class="card"><h2>Files</h2>
-  ${b.files.map((f,i)=>`<div class="top" style="margin:6px 0"><span>📄 ${esc(f.name)} <span class="mut">${(f.size/1024).toFixed(1)} KB</span></span><button class="g" onclick="delFile('${b.id}',${i})">✕</button></div>`).join("")||'<p class="mut">No files yet.</p>'}
-  <input type="file" multiple onchange="upload('${b.id}',this)"></div>
-  <button class="r" style="width:100%" onclick="delBot('${b.id}')">Delete bot</button>`;
-}
-
-function vPlans(u){
-  return Object.entries(CFG.PLANS).map(([k,p])=>`<div class="card"><div class="top"><h2>${p.name}</h2><b>${p.price?"KES "+p.price+"/mo":"Free"}</b></div>
-  <p class="mut">${p.bots} bot(s) · ${p.ram} RAM each · auto-restart</p>${u.plan===k?'<span class="pill on">Current plan</span>':
-  (p.price?`<div class="row"><button onclick="sel='${k}';view='pay';render()">Choose ${p.name}</button></div>`:"")}</div>`).join("");
-}
-function vPay(){const p=CFG.PLANS[sel];return `<div class="card"><h2>Pay for ${p.name}: KES ${p.price}</h2>
-<p class="mut">1. Send KES ${p.price} by M-Pesa to <b style="color:#fff">${esc(CFG.MPESA)}</b><br>2. Paste the M-Pesa confirmation code below<br>3. The admin activates your plan</p>
-<input id="code" placeholder="M-Pesa code e.g. QWE1R2T3Y4"><div class="row"><button onclick="submitPay('${sel}')">Submit payment</button><button class="g" onclick="view='plans';render()">Cancel</button></div></div>`}
-
-function vContact(){
-  const L=(i,t,h)=>`<a class="btn g" style="display:block;margin:8px 0;text-align:left" href="${h}" target="_blank" rel="noopener">${i} ${t}</a>`;
-  return `<div class="card"><h2>Contact & follow us</h2>
-  ${L("💬","WhatsApp support","https://wa.me/"+CFG.WHATSAPP)}${L("✈️","Telegram bot","https://t.me/"+CFG.TELEGRAM)}
-  ${L("🎵","TikTok",CFG.TIKTOK)}${L("📘","Facebook",CFG.FACEBOOK)}${L("▶️","YouTube",CFG.YOUTUBE)}</div>`;
-}
-
-function vAdmin(){
-  const us=db.get("users",[]),ps=db.get("pays",[]),bs=db.get("bots",[]),pend=ps.filter(p=>p.status==="pending");
-  const earn=ps.filter(p=>p.status==="approved").reduce((a,p)=>a+CFG.PLANS[p.plan].price,0);
-  return `<div class="card"><h2>Overview</h2><p class="mut">${us.length} users · ${bs.length} bots · ${bs.filter(b=>b.status==="online").length} online<br>Earned: KES ${earn}</p></div>
-  <div class="card"><h2>Pending payments (${pend.length})</h2>${pend.map(p=>`<div style="margin:8px 0"><b>${esc(p.email)}</b> → ${p.plan}<br><span class="mut">Code: ${esc(p.code)}</span>
-  <div class="row"><button onclick="decide('${p.id}',true)">Approve</button><button class="r" onclick="decide('${p.id}',false)">Reject</button></div></div>`).join("")||'<p class="mut">None</p>'}</div>
-  <div class="card"><h2>Announcement</h2><textarea id="ann" rows="2">${esc(db.get("announce",""))}</textarea><div class="row"><button onclick="announce()">Publish</button></div></div>
-  <div class="card"><h2>Users</h2>${us.map(u=>`<div class="top" style="margin:8px 0"><span>${esc(u.email)}<br><span class="mut">${u.plan}${u.banned?" · suspended":""}</span></span>
-  ${u.email!==CFG.ADMIN_EMAIL.toLowerCase()?`<button class="g" onclick="ban('${u.email}')">${u.banned?"Restore":"Suspend"}</button>`:""}</div>`).join("")}</div>`;
-}
-
-function render(){
-  const u=me();$("#who").textContent=u?u.email.split("@")[0]:"";
-  if(!u){$("#nav").innerHTML="";$("#app").innerHTML=vAuth();return}
-  const tabs=[["home","🏠","Home"],["plans","💳","Plans"],["contact","💬","Contact"]];
-  if(isAdmin(u))tabs.push(["admin","🛠️","Admin"]);tabs.push(["out","🚪","Logout"]);
-  $("#nav").innerHTML=tabs.map(t=>`<button class="${view===t[0]?"a":""}" onclick="${t[0]==="out"?"logout()":"view='"+t[0]+"';render()"}">${t[1]}<br>${t[2]}</button>`).join("");
-  const V={home:vHome,new:vNew,bot:vBot,plans:vPlans,pay:vPay,contact:vContact,admin:vAdmin};
-  $("#app").innerHTML=(V[view]||vHome)(u);
-}
-render();
-if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
-</script></body></html><script>
-(function(){
-  var _doAuth=doAuth;
-  doAuth=async function(){
-    await _doAuth();
-    var u=me();
-    if(u&&isAdmin(u))db.set("adminDevice",u.email);
-  };
-  logout=function(){
-    var u=me();
-    if(u&&isAdmin(u))return;
-    db.set("session",null);view="home";render();
-  };
-  render=function(){
-    var u=me();
-    if(!u){
-      var ad=db.get("adminDevice",null);
-      if(ad){db.set("session",ad);u=me();}
-    }
-    $("#who").textContent=u?u.email.split("@")[0]:"";
-    if(!u){$("#nav").innerHTML="";$("#app").innerHTML=vAuth();return}
-    var tabs=[["home","🏠","Home"],["plans","💳","Plans"],["contact","💬","Contact"]];
-    if(isAdmin(u))tabs.push(["admin","🛠️","Admin"]);
-    $("#nav").innerHTML=tabs.map(function(t){
-      return '<button class="'+(view===t[0]?"a":"")+'" onclick="view=\''+t[0]+'\';render()">'+t[1]+'<br>'+t[2]+'</button>';
-    }).join("");
-    var V={home:vHome,new:vNew,bot:vBot,plans:vPlans,pay:vPay,contact:vContact,admin:vAdmin};
-    var out=isAdmin(u)?"":'<p style="text-align:center;margin:28px 0;font-size:13px"><a href="#" onclick="logout();return false" style="color:#64748b">Log out</a></p>';
-    $("#app").innerHTML=(V[view]||vHome)(u)+out;
-  };
-  render();
-})();
-</script><script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js";
-import { getAuth } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
-import { getFirestore } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
-const firebaseConfig = {
-  apiKey: "AIzaSyAH57gIzAWDZa8BKGvh0TmyBfTFFd2wo7M",
-  authDomain: "funka-host-4dd22.firebaseapp.com",
-  projectId: "funka-host-4dd22",
-  storageBucket: "funka-host-4dd22.firebasestorage.app",
-  messagingSenderId: "25063956437",
-  appId: "1:25063956437:web:b9afbae534d2c95903275c"
-};
-const app = initializeApp(firebaseConfig);
-window.FB = { app: app, auth: getAuth(app), db: getFirestore(app) };
-var t = document.createElement("p");
-t.style.cssText = "text-align:center;font-size:11px;color:#64748b;margin:8px 0 80px";
-t.textContent = "Firebase connected";
-document.body.appendChild(t);
-</script>
-<script type="module">
-import { createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-auth.js";
-import { doc, getDoc, setDoc, deleteDoc, collection, query, where, onSnapshot } from "https://www.gstatic.com/firebasejs/13.4.0/firebase-firestore.js";
-
-var auth = window.FB.auth, fdb = window.FB.db;
-var cu = null, ready = false, syncMsg = "", unsubs = [], banShown = false;
-var store = { users: [], bots: [], pays: [], announce: "" };
-var snap = { users: {}, bots: {}, pays: {} };
-
-function stable(v){
-  if (Array.isArray(v)) return "[" + v.map(stable).join(",") + "]";
-  if (v && typeof v === "object") {
-    return "{" + Object.keys(v).sort().filter(function(k){ return v[k] !== undefined; })
-      .map(function(k){ return JSON.stringify(k) + ":" + stable(v[k]); }).join(",") + "}";
-  }
-  return JSON.stringify(v);
-}
-function clean(o){ return JSON.parse(JSON.stringify(o)); }
-function isAdm(){ return !!cu && (cu.email || "").toLowerCase() === CFG.ADMIN_EMAIL.toLowerCase(); }
-
-function setStat(){
-  Array.prototype.forEach.call(document.querySelectorAll("body > p"), function(p){
-    if (p.textContent === "Firebase connected") p.remove();
-  });
-  var p = document.getElementById("fbstat");
-  if (!p) {
-    p = document.createElement("p"); p.id = "fbstat";
-    p.style.cssText = "text-align:center;font-size:11px;color:#64748b;margin:8px 14px 80px;word-break:break-word";
-    document.body.appendChild(p);
-  }
-  p.textContent = "☁ " + (cu ? ("Signed in · " + (syncMsg || "synced")) : "Not signed in");
-}
-function err(k, e){
-  syncMsg = "sync problem (" + k + ": " + ((e && e.code) || e) + ")";
-  console.error(k, e); setStat();
-}
-function safeRender(){
-  var a = document.activeElement;
-  if (a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.tagName === "SELECT") && a.type !== "file" && document.getElementById("app").contains(a)) return;
-  window.render();
-}
-
-/* ---- database layer: same db.get/db.set the app already uses, now backed by Firebase ---- */
-var _get = db.get, _set = db.set;
-db.get = function(k, d){
-  if (k === "session") return cu ? (cu.email || "").toLowerCase() : d;
-  if (k === "users" || k === "bots" || k === "pays") return store[k];
-  if (k === "announce") return store.announce;
-  return _get(k, d);
-};
-function push(k, arr){
-  var seen = {};
-  arr.forEach(function(x){
-    var id = (k === "users") ? x.uid : x.id;
-    if (!id) return;
-    seen[id] = 1;
-    var o = clean(x);
-    if (k === "bots") {
-      o.ownerUid = o.ownerUid || cu.uid;
-      if (o.logs && o.logs.length > 100) o.logs = o.logs.slice(-100);
-    }
-    if (k === "pays") o.uid = o.uid || cu.uid;
-    var j = stable(o);
-    if (snap[k][id] === j) return;
-    snap[k][id] = j;
-    setDoc(doc(fdb, k, id), o).catch(function(e){ err(k, e); });
-  });
-  if (k === "bots") {
-    Object.keys(snap.bots).forEach(function(id){
-      if (!seen[id]) { delete snap.bots[id]; deleteDoc(doc(fdb, "bots", id)).catch(function(e){ err("bots", e); }); }
-    });
-  }
-}
-db.set = function(k, v){
-  if (k === "session") return;
-  if (!cu && (k === "users" || k === "bots" || k === "pays" || k === "announce")) return;
-  if (k === "users" || k === "bots" || k === "pays") { store[k] = v; push(k, v); return; }
-  if (k === "announce") {
-    store.announce = v;
-    setDoc(doc(fdb, "config", "announce"), { text: v }).catch(function(e){ err("announce", e); });
-    return;
-  }
-  _set(k, v);
-};
-
-/* ---- live listeners ---- */
-function stopListen(){
-  unsubs.forEach(function(f){ try { f(); } catch(e) {} });
-  unsubs = [];
-  store = { users: [], bots: [], pays: [], announce: "" };
-  snap = { users: {}, bots: {}, pays: {} };
-}
-function listen(kind, ref, single){
-  unsubs.push(onSnapshot(ref, function(s){
-    var arr = [];
-    if (single) { if (s.exists()) arr.push(s.data()); }
-    else s.forEach(function(d){ arr.push(d.data()); });
-    store[kind] = arr; snap[kind] = {};
-    arr.forEach(function(x){ var id = (kind === "users") ? x.uid : x.id; if (id) snap[kind][id] = stable(x); });
-    syncMsg = ""; setStat();
-    if (kind === "users") checkBan();
-    safeRender();
-  }, function(e){ err(kind, e); safeRender(); }));
-}
-function checkBan(){
-  var u = me();
-  if (u && u.banned && !isAdm() && !banShown) {
-    banShown = true; alert("This account is suspended. Contact support."); signOut(auth);
-  }
-}
-
-onAuthStateChanged(auth, async function(user){
-  stopListen(); cu = user; ready = true; banShown = false;
-  if (!user) { setStat(); window.render(); return; }
-  var ref = doc(fdb, "users", user.uid);
-  try {
-    var s = await getDoc(ref);
-    if (!s.exists()) await setDoc(ref, { uid: user.uid, email: (user.email || "").toLowerCase(), plan: "free", expires: 0, banned: false, joined: Date.now() });
-  } catch(e) { err("profile", e); }
-  if (isAdm()) {
-    listen("users", collection(fdb, "users"));
-    listen("bots", collection(fdb, "bots"));
-    listen("pays", collection(fdb, "pays"));
-  } else {
-    listen("users", ref, true);
-    listen("bots", query(collection(fdb, "bots"), where("ownerUid", "==", user.uid)));
-    listen("pays", query(collection(fdb, "pays"), where("uid", "==", user.uid)));
-  }
-  unsubs.push(onSnapshot(doc(fdb, "config", "announce"), function(s){
-    store.announce = s.exists() ? (s.data().text || "") : ""; safeRender();
-  }, function(e){}));
-  setStat(); window.render();
+  W[n] = function(id){ if (locked(id)) return; return o.apply(this, arguments); };
 });
 
-/* ---- login / logout / screen ---- */
-window.doAuth = async function(){
-  var email = $("#em").value.trim().toLowerCase(), pw = $("#pw").value;
-  if (!email.includes("@") || pw.length < 6) return alert("Enter a valid email and a password of 6+ characters.");
-  try {
-    if (authMode === "signup") await createUserWithEmailAndPassword(auth, email, pw);
-    else await signInWithEmailAndPassword(auth, email, pw);
-    view = "home";
-  } catch(e) {
-    var c = (e && e.code) || "";
-    if (c === "auth/email-already-in-use") alert("Account already exists. Log in instead.");
-    else if (c === "auth/invalid-credential" || c === "auth/wrong-password" || c === "auth/user-not-found" || c === "auth/invalid-email") alert("Wrong email or password.");
-    else if (c === "auth/weak-password") alert("Password is too weak. Use 6+ characters.");
-    else if (c === "auth/network-request-failed") alert("No internet. Try again.");
-    else if (c === "auth/too-many-requests") alert("Too many tries. Wait a few minutes and try again.");
-    else alert("Could not continue: " + c);
+var oHome = W.vHome;
+W.vHome = function(u){
+  var w = (u && u.warning && !isAdmin(u)) ? '<div class="card" style="border-color:#f59e0b"><h2>⚠ Warning from admin</h2><p>' + esc(u.warning) + '</p></div>' : "";
+  return w + oHome.apply(this, arguments);
+};
+var oBot = W.vBot;
+W.vBot = function(u){
+  var h = oBot.apply(this, arguments);
+  var b = db.get("bots", []).find(function(x){ return x.id === sel; });
+  if (b && b.locked && b.owner === u.email) {
+    h = '<div class="card" style="border-color:#ef4444"><h2>🔒 ' + esc(b.lockReason || "Locked by admin") + '</h2><p class="mut">You cannot start, change or delete this bot. Contact support on the Contact tab.</p></div>' + h;
   }
+  return h;
 };
-window.logout = function(){
-  if (isAdm()) return;
-  signOut(auth); view = "home";
-};
-window.hardLogout = function(){ signOut(auth); view = "home"; };
 
-window.render = function(){
-  var u = me();
-  $("#who").textContent = cu ? (cu.email || "").split("@")[0] : "";
-  if (!ready) { $("#nav").innerHTML = ""; $("#app").innerHTML = '<div class="card mut">Loading...</div>'; return; }
-  if (!cu) { $("#nav").innerHTML = ""; $("#app").innerHTML = vAuth(); return; }
-  if (!u) {
-    $("#nav").innerHTML = "";
-    $("#app").innerHTML = '<div class="card"><h2>Loading your account...</h2><p class="mut">' + esc(syncMsg || "Please wait a moment.") + '</p></div>' +
-      '<p style="text-align:center;margin:28px 0;font-size:13px"><a href="#" onclick="hardLogout();return false" style="color:#64748b">Log out</a></p>';
-    return;
-  }
-  var tabs = [["home","🏠","Home"],["plans","💳","Plans"],["contact","💬","Contact"]];
-  if (isAdmin(u)) tabs.push(["admin","🛠️","Admin"]);
-  $("#nav").innerHTML = tabs.map(function(t){
-    return '<button class="' + (view === t[0] ? "a" : "") + '" onclick="view=\'' + t[0] + '\';render()">' + t[1] + '<br>' + t[2] + '</button>';
+W.vAdmin = function(){
+  var us = db.get("users", []), ps = db.get("pays", []), bs = db.get("bots", []);
+  var pend = ps.filter(function(p){ return p.status === "pending"; });
+  var earn = ps.filter(function(p){ return p.status === "approved"; }).reduce(function(a, p){ return a + (CFG.PLANS[p.plan] ? CFG.PLANS[p.plan].price : 0); }, 0);
+  var botsHtml = bs.map(function(b){
+    var btns = b.locked
+      ? '<button onclick="adminBot(\'' + b.id + '\',\'continue\')">▶ Continue</button>' + (b.status !== "banned" ? '<button class="r" onclick="adminBot(\'' + b.id + '\',\'ban\')">⛔ Ban</button>' : "")
+      : '<button class="r" onclick="adminBot(\'' + b.id + '\',\'stop\')">■ Stop</button><button class="w" onclick="adminBot(\'' + b.id + '\',\'pause\')">⏸ Pause</button><button class="g" onclick="adminBot(\'' + b.id + '\',\'ban\')">⛔ Ban</button>';
+    return '<div style="margin:10px 0;padding-top:10px;border-top:1px solid var(--line)"><div class="top"><b>' + esc(b.name) + '</b>' + pill(b.status) + '</div>' +
+      '<span class="mut">' + esc(b.owner || "?") + ' · ' + esc((TEMPLATES.find(function(t){ return t.id === b.tpl; }) || {}).name || "Ready-made bot") + (b.lockReason ? " · " + esc(b.lockReason) : "") + '</span>' +
+      '<div class="row">' + btns + '</div>' +
+      '<details><summary class="mut" style="margin-top:6px">Log</summary><pre>' + esc((b.logs || []).slice(-8).join("\n")) + '</pre></details></div>';
+  }).join("") || '<p class="mut">No bots yet.</p>';
+  var usersHtml = us.map(function(u){
+    var n = bs.filter(function(b){ return b.owner === u.email; }).length;
+    var isA = u.email === admE();
+    return '<div style="margin:10px 0;padding-top:10px;border-top:1px solid var(--line)"><div class="top"><span>' + esc(u.email) + '<br><span class="mut">' + esc(u.plan) + ' · ' + n + ' bot(s)' + (u.banned ? " · suspended" : "") + '</span></span></div>' +
+      (u.warning ? '<p class="mut" style="color:#fcd34d">⚠ ' + esc(u.warning) + '</p>' : "") +
+      (isA ? "" : '<div class="row"><button class="w" onclick="adminWarn(\'' + esc(u.email) + '\')">⚠ Warn</button>' +
+        (u.warning ? '<button class="g" onclick="adminClearWarn(\'' + esc(u.email) + '\')">Clear warning</button>' : "") +
+        '<button class="' + (u.banned ? "" : "r") + '" onclick="ban(\'' + esc(u.email) + '\')">' + (u.banned ? "Restore" : "Suspend") + '</button></div>') + '</div>';
   }).join("");
-  var V = { home: vHome, new: vNew, bot: vBot, plans: vPlans, pay: vPay, contact: vContact, admin: vAdmin };
-  var out = isAdmin(u) ? "" : '<p style="text-align:center;margin:28px 0;font-size:13px"><a href="#" onclick="logout();return false" style="color:#64748b">Log out</a></p>';
-  $("#app").innerHTML = (V[view] || vHome)(u) + out;
+  return '<div class="card"><h2>Overview</h2><p class="mut">' + us.length + ' users · ' + bs.length + ' bots · ' + bs.filter(function(b){ return b.status === "online"; }).length + ' online<br>Earned: KES ' + earn + '</p></div>' +
+    '<div class="card"><h2>All bots (' + bs.length + ')</h2>' + botsHtml + '</div>' +
+    '<div class="card"><h2>Pending payments (' + pend.length + ')</h2>' + (pend.map(function(p){
+      return '<div style="margin:8px 0"><b>' + esc(p.email) + '</b> → ' + esc(p.plan) + '<br><span class="mut">Code: ' + esc(p.code) + '</span><div class="row"><button onclick="decide(\'' + p.id + '\',true)">Approve</button><button class="r" onclick="decide(\'' + p.id + '\',false)">Reject</button></div></div>';
+    }).join("") || '<p class="mut">None</p>') + '</div>' +
+    '<div class="card"><h2>Announcement</h2><textarea id="ann" rows="2">' + esc(db.get("announce", "")) + '</textarea><div class="row"><button onclick="announce()">Publish</button></div></div>' +
+    '<div class="card"><h2>Users</h2>' + usersHtml + '</div>';
 };
-setStat();
-window.render();
+W.render && W.render();
 </script>
 <script type="module">
-/* Funka Host - Admin controls: see every bot, Stop / Pause / Continue / Ban, warn and suspend users */
+/* Funka Host - Owner mode: you are the admin, not a customer */
 var W = window;
-var admE = function(){ return CFG.ADMIN_EMAIL.toLowerCase(); };
-var pill = function(s){ return '<span class="pill ' + (s === "online" ? "on" : (s === "starting" || s === "paused") ? "mid" : "off") + '">' + esc(s) + '</span>'; };
 
-W.adminBot = function(id, action){
-  var bs = db.get("bots", []), b = bs.find(function(x){ return x.id === id; });
-  if (!b) return;
-  if (action === "stop") { b.status = "offline"; b.locked = true; b.lockReason = "Stopped by admin"; }
-  else if (action === "pause") { b.status = "paused"; b.locked = true; b.lockReason = "Paused by admin"; }
-  else if (action === "ban") {
-    var r = prompt("Why is this bot banned? (the user will see this)", "Abuse of the system");
-    if (r === null) return;
-    b.status = "banned"; b.locked = true; b.lockReason = "Banned: " + (r || "abuse");
-  }
-  else if (action === "continue") { b.status = (b.status === "paused") ? "online" : "offline"; b.locked = false; b.lockReason = ""; }
-  b.logs = (b.logs || []).concat(["[" + now() + "] Admin: " + action]);
-  db.set("bots", bs); render();
-};
-W.adminWarn = function(email){
-  var us = db.get("users", []), u = us.find(function(x){ return x.email === email; });
-  if (!u) return;
-  var t = prompt("Warning message for " + email + ":", "Your bot is using too many resources. Please fix it or it will be banned.");
-  if (t === null || !t.trim()) return;
-  u.warning = t.trim(); u.warnAt = Date.now(); db.set("users", us); render();
-};
-W.adminClearWarn = function(email){
-  var us = db.get("users", []), u = us.find(function(x){ return x.email === email; });
-  if (!u) return; u.warning = ""; db.set("users", us); render();
-};
-W.ban = function(email){
-  if (email === admE()) return;
-  var us = db.get("users", []), u = us.find(function(x){ return x.email === email; });
-  if (!u) return;
-  u.banned = !u.banned;
-  if (u.banned) {
-    var bs = db.get("bots", []);
-    bs.forEach(function(b){
-      if (b.owner === email) { b.status = "banned"; b.locked = true; b.lockReason = "Account suspended"; b.logs = (b.logs || []).concat(["[" + now() + "] Admin: account suspended"]); }
-    });
-    db.set("bots", bs);
-  }
-  db.set("users", us); render();
+/* 1. Admin page shows only your customers (hides your own account and your own bots) */
+var oAdminView = W.vAdmin;
+W.vAdmin = function(){
+  var adm = CFG.ADMIN_EMAIL.toLowerCase(), g = db.get;
+  db.get = function(k, d){
+    var v = g.call(db, k, d);
+    if (k === "users") return v.filter(function(u){ return u.email !== adm; });
+    if (k === "bots") return v.filter(function(b){ return b.owner !== adm; });
+    return v;
+  };
+  try { return oAdminView.apply(this, arguments); } finally { db.get = g; }
 };
 
-/* locked bots: the owner cannot change them */
-function locked(id){
-  var u = me(); if (isAdmin(u)) return false;
-  var b = db.get("bots", []).find(function(x){ return x.id === id; });
-  if (b && b.locked) { alert("This bot is locked by the admin: " + (b.lockReason || "") + ". Contact support."); return true; }
-  return false;
+/* 2. Admin has no plan and no bot limit */
+var oPlan = W.plan;
+W.plan = function(u){
+  if (u && isAdmin(u)) return { name: "Admin", price: 0, bots: 9999, ram: "Unlimited" };
+  return oPlan.apply(this, arguments);
+};
+
+/* 3. Admin Home shows an owner card instead of "Free plan / Upgrade" */
+var oHome2 = W.vHome;
+W.vHome = function(u){
+  var h = oHome2.apply(this, arguments);
+  if (u && isAdmin(u)) {
+    h = h.replace(/<div class="card"><div class="top"><div><h2>[\s\S]*?Upgrade<\/button><\/div><\/div>/,
+      '<div class="card"><h2>👑 Owner account</h2><span class="mut">Admin · unlimited bots · no plan needed</span></div>');
+  }
+  return h;
+};
+W.render && W.render();
+</script>
+<script type="module">
+/* Funka Host - M-Pesa payment with screenshot: user uploads, admin approves or rejects */
+var W = window;
+var okShot = function(s){ return typeof s === "string" && s.length < 900000 && /^data:image\/jpeg;base64,[A-Za-z0-9+\/=]+$/.test(s); };
+var pillFor = function(s){ return '<span class="pill ' + (s === "approved" ? "on" : s === "pending" ? "mid" : "off") + '">' + esc(s) + '</span>'; };
+
+/* shrink the screenshot so it fits in the database (about 100-250 KB) */
+function shrink(file){
+  return new Promise(function(res, rej){
+    var r = new FileReader();
+    r.onerror = rej;
+    r.onload = function(){
+      var im = new Image();
+      im.onerror = rej;
+      im.onload = function(){
+        var tries = [[900, 0.6], [700, 0.5], [550, 0.4]], out = "";
+        for (var i = 0; i < tries.length; i++) {
+          var s = Math.min(1, tries[i][0] / Math.max(im.width, im.height));
+          var c = document.createElement("canvas");
+          c.width = Math.max(1, Math.round(im.width * s)); c.height = Math.max(1, Math.round(im.height * s));
+          c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+          out = c.toDataURL("image/jpeg", tries[i][1]);
+          if (out.length < 600000) break;
+        }
+        out.length < 900000 ? res(out) : rej(new Error("too big"));
+      };
+      im.src = r.result;
+    };
+    r.readAsDataURL(file);
+  });
 }
-["setStatus", "toggleAuto", "delBot", "delFile", "upload"].forEach(function(n){
-  var o = W[n];  W[n] = function(id){ if (locked(id)) return; return o.apply(this, arguments); };
+
+/* user: payment page */
+W.vPay = function(u){
+  var p = CFG.PLANS[sel];
+  if (!p || !p.price) { view = "plans"; return W.vPlans(u); }
+  return '<div class="card"><h2>Pay for ' + esc(p.name) + ': KES ' + p.price + '</h2>' +
+    '<p class="mut">1. Send <b style="color:#fff">KES ' + p.price + '</b> by M-Pesa to <b style="color:#fff">' + esc(CFG.MPESA) + '</b><br>' +
+    '2. Take a screenshot of the M-Pesa confirmation message<br>3. Upload the screenshot below<br>4. The admin checks it and activates your plan</p>' +
+    '<input id="code" placeholder="M-Pesa code (optional) e.g. QWE1R2T3Y4">' +
+    '<input id="shot" type="file" accept="image/*">' +
+    '<div class="row"><button id="paybtn" onclick="submitPay(\'' + sel + '\')">Send for approval</button><button class="g" onclick="view=\'plans\';render()">Cancel</button></div></div>';
+};
+
+W.submitPay = async function(pl){
+  var f = $("#shot") && $("#shot").files[0];
+  if (!f) return alert("Please upload your M-Pesa payment screenshot.");
+  var u = me(), ps = db.get("pays", []);
+  if (ps.some(function(x){ return x.email === u.email && x.plan === pl && x.status === "pending"; })) return alert("You already have a payment waiting for approval.");
+  var btn = $("#paybtn"); btn.disabled = true; btn.textContent = "Uploading...";
+  var shot;
+  try { shot = await shrink(f); }
+  catch (e) { btn.disabled = false; btn.textContent = "Send for approval"; return alert("Could not use that image. Please try another screenshot."); }
+  ps.push({ id: uid(), email: u.email, plan: pl, code: (($("#code") && $("#code").value) || "").trim().toUpperCase(), shot: shot, status: "pending", at: Date.now() });
+  db.set("pays", ps);
+  alert("Sent! The admin will check your screenshot and activate your plan.");
+  view = "home"; render();
+};
+
+/* user: list of my payments under the plans */
+var oPlans = W.vPlans;
+W.vPlans = function(u){
+  var h = oPlans.apply(this, arguments);
+  if (isAdmin(u)) return h;
+  var mine = db.get("pays", []).filter(function(x){ return x.email === u.email; }).sort(function(a, b){ return b.at - a.at; }).slice(0, 5);
+  if (!mine.length) return h;
+  return h + '<div class="card"><h2>My payments</h2>' + mine.map(function(p){
+    return '<div class="top" style="margin:8px 0"><span>' + esc((CFG.PLANS[p.plan] || {}).name || p.plan) + '<br><span class="mut">' + new Date(p.at).toLocaleDateString() + '</span></span>' + pillFor(p.status) + '</div>';
+  }).join("") + '</div>';
+};
+
+/* admin: view a screenshot full screen */
+W.showShot = function(id){
+  var p = db.get("pays", []).find(function(x){ return x.id === id; });
+  if (!p || !okShot(p.shot)) return;
+  var d = document.createElement("div");
+  d.style.cssText = "position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.92);z-index:99;display:flex;align-items:center;justify-content:center;padding:10px";
+  d.onclick = function(){ d.remove(); };
+  var im = document.createElement("img");
+  im.src = p.shot; im.style.cssText = "max-width:100%;max-height:100%";
+  d.appendChild(im); document.body.appendChild(d);
+};
+
+/* admin: payments card with screenshots */
+var oAdmin = W.vAdmin;
+W.vAdmin = function(){
+  var h = oAdmin.apply(this, arguments);
+  var ps = db.get("pays", []).slice().sort(function(a, b){ return b.at - a.at; });
+  var pend = ps.filter(function(p){ return p.status === "pending"; });
+  var done = ps.filter(function(p){ return p.status !== "pending"; }).slice(0, 8);
+  var card = '<div class="card"><h2>Pending payments (' + pend.length + ')</h2>' + (pend.map(function(p){
+    var pr = (CFG.PLANS[p.plan] || {}).price;
+    return '<div style="margin:10px 0;padding-top:10px;border-top:1px solid var(--line)"><b>' + esc(p.email) + '</b> → ' + esc(p.plan) + (pr ? ' · KES ' + pr : '') +
+      '<br><span class="mut">' + new Date(p.at).toLocaleString() + (p.code ? ' · Code: ' + esc(p.code) : '') + '</span>' +
+      (okShot(p.shot) ? '<img src="' + p.shot + '" onclick="showShot(\'' + p.id + '\')" style="display:block;width:100%;max-height:220px;object-fit:contain;background:#020617;border-radius:10px;margin-top:8px">' +
+        '<span class="mut">Tap the picture to enlarge</span>' : '<br><span class="mut" style="color:#fcd34d">No screenshot</span>') +
+      '<div class="row"><button onclick="decide(\'' + p.id + '\',true)">Approve</button><button class="r" onclick="decide(\'' + p.id + '\',false)">Reject</button></div></div>';
+  }).join("") || '<p class="mut">None</p>') + '</div>' +
+  (done.length ? '<div class="card"><h2>Recent payments</h2>' + done.map(function(p){
+    return '<div class="top" style="margin:8px 0"><span>' + esc(p.email) + '<br><span class="mut">' + esc(p.plan) + ' · ' + new Date(p.at).toLocaleDateString() + '</span></span>' + pillFor(p.status) + '</div>';
+  }).join("") + '</div>' : '');
+  var i = h.indexOf('<div class="card"><h2>Pending payments'), j = h.indexOf('<div class="card"><h2>Announcement');
+  if (i >= 0 && j > i) h = h.slice(0, i) + card + h.slice(j);
+  return h;
+};
+W.render && W.render();
+</script>
+<script type="module">
+/* Funka Host - Funka AI chat tab */
+var W = window;
+var AI_URL = "https://fanka-ai.animationkongfu.workers.dev";
+var chat = [], busy = false, draft = "", codes = [];
+
+function fmt(t) {
+  var parts = String(t).split("```"), out = "";
+  for (var i = 0; i < parts.length; i++) {
+    if (i % 2 === 1) {
+      var c = parts[i].replace(/^[a-zA-Z0-9+#-]*\n/, "").replace(/\n$/, "");
+      codes.push(c);
+      out += '<div style="position:relative;margin:8px 0"><button class="g" style="position:absolute;right:6px;top:6px;padding:4px 10px;font-size:12px" onclick="aiCopy(' + (codes.length - 1) + ',this)">Copy</button>' +
+        '<pre style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:34px 10px 10px;overflow-x:auto;font-size:12.5px;white-space:pre">' + esc(c) + '</pre></div>';
+    } else {
+      out += esc(parts[i]).replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>").replace(/`([^`\n]+)`/g, '<code style="background:var(--bg);padding:1px 5px;border-radius:5px">$1</code>').replace(/\n/g, "<br>");
+    }
+  }
+  return out;
+}
+
+function aiView() {
+  codes = [];
+  var h = '<div class="card"><h2>🤖 Funka AI</h2><p class="mut">Ask me anything. I give free code for apps, websites and bots. For a full build done for you, ask me and I will show you how.</p></div>';
+  h += '<div id="aimsgs">';
+  if (!chat.length) h += '<div class="card mut">Hi! 👋 I am Funka AI. Try: "Write me a simple WhatsApp bot that replies hello".</div>';
+  chat.forEach(function (m) {
+    if (m.role === "user") h += '<div style="display:flex;justify-content:flex-end;margin-bottom:10px"><div style="background:var(--acc);color:#052e16;border-radius:14px 14px 4px 14px;padding:10px 12px;max-width:88%;word-break:break-word">' + esc(m.content).replace(/\n/g, "<br>") + '</div></div>';
+    else h += '<div class="card" style="word-break:break-word' + (m.err ? ";border-color:var(--warn)" : "") + '">' + fmt(m.content) + '</div>';
+  });
+  if (busy) h += '<div class="card mut">Funka AI is thinking…</div>';
+  h += '</div>';
+  h += '<div class="card"><textarea id="aiin" rows="3" placeholder="Type your question…">' + esc(draft) + '</textarea>' +
+    '<div class="row"><button id="aisend" onclick="aiSend()"' + (busy ? " disabled" : "") + '>Send</button><button class="g" onclick="aiClear()">Clear chat</button></div></div>';
+  return h;
+}
+
+function mount() {
+  var a = document.getElementById("app");
+  if (!a) return;
+  var logout = a.querySelector('p a[onclick^="logout"]');
+  var tail = logout ? logout.parentElement.outerHTML : "";
+  a.innerHTML = aiView() + tail;
+  var ta = document.getElementById("aiin");
+  if (ta) ta.addEventListener("input", function () { draft = ta.value; });
+}
+
+W.aiCopy = function (i, btn) {
+  var t = codes[i] || "";
+  var done = function () { btn.textContent = "Copied ✓"; setTimeout(function () { btn.textContent = "Copy"; }, 1500); };
+  try { navigator.clipboard.writeText(t).then(done, function () { fallback(t); done(); }); }
+  catch (e) { fallback(t); done(); }
+};
+function fallback(t) {
+  var x = document.createElement("textarea"); x.value = t; document.body.appendChild(x); x.select();
+  try { document.execCommand("copy"); } catch (e) {}
+  document.body.removeChild(x);
+}
+W.aiClear = function () { chat = []; draft = ""; mount(); };
+
+W.aiSend = async function () {
+  var ta = document.getElementById("aiin");
+  var text = (ta ? ta.value : draft).trim();
+  if (!text || busy) return;
+  var user = W.FB && W.FB.auth && W.FB.auth.currentUser;
+  if (!user) { alert("Please log in again."); return; }
+  chat.push({ role: "user", content: text });
+  draft = ""; busy = true; mount();
+  window.scrollTo(0, document.body.scrollHeight);
+  try {
+    var token = await user.getIdToken();
+    var msgs = chat.filter(function (m) { return !m.err; }).map(function (m) { return { role: m.role, content: m.content }; });
+    var r = await fetch(AI_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
+      body: JSON.stringify({ messages: msgs })
+    });
+    var d = await r.json();
+    if (d.reply) chat.push({ role: "assistant", content: d.reply });
+    else chat.push({ role: "assistant", content: d.error || "Something went wrong. Try again.", err: true });
+  } catch (e) {
+    chat.push({ role: "assistant", content: "No internet or the AI is not reachable. Try again.", err: true });
+  }
+  busy = false;
+  if (view === "ai") { mount(); window.scrollTo(0, document.body.scrollHeight); }
+};
+
+var prev = W.render;
+W.render = function () {
+  var keep = document.activeElement && document.activeElement.id === "aiin";
+  prev();
+  var nav = document.getElementById("nav");
+  if (!nav || !nav.children.length) return;
+  var b = document.createElement("button");
+  b.className = view === "ai" ? "a" : "";
+  b.setAttribute("onclick", "view='ai';render()");
+  b.innerHTML = "🤖<br>AI";
+  nav.insertBefore(b, nav.children[1] || null);
+  if (view === "ai") {
+    Array.prototype.forEach.call(nav.children, function (x) { if (x !== b) x.className = ""; });
+    mount();
+    if (keep) { var t = document.getElementById("aiin"); if (t) t.focus(); }
+  }
+};
+W.render();
+</script>
+<script type="module">
+/* Funka Host - Paid AI builds: user orders + pays by M-Pesa, admin accepts, generates with AI, reviews, delivers */
+var W = window;
+var AI_URL = "https://fanka-ai.animationkongfu.workers.dev";
+var BUILD_PRICE = "500"; /* KES per project */
+var TYPES = { website: "Website", app: "Mobile app", bot: "Bot" };
+var drafts = {}, busyId = "", busyMsg = "", codes = [];
+
+function raw(){ return db.get("pays", []); }
+function builds(){ return raw().filter(function(x){ return x.kind === "build"; }).sort(function(a, b){ return b.at - a.at; }); }
+function noBuilds(fn){
+  var g = db.get;
+  db.get = function(k, d){
+    var v = g.call(db, k, d);
+    return (k === "pays" && Array.isArray(v)) ? v.filter(function(x){ return x.kind !== "build"; }) : v;
+  };
+  try { return fn(); } finally { db.get = g; }
+}
+var pill = function(s){
+  var t = { pending: "Waiting for payment check", building: "In progress", delivered: "Ready ✅", rejected: "Rejected" }[s] || s;
+  return '<span class="pill ' + (s === "delivered" ? "on" : (s === "pending" || s === "building") ? "mid" : "off") + '">' + esc(t) + '</span>';
+};
+
+/* keep builds out of the normal payment views and out of plan approval */
+["vAdmin", "vPlans", "vHome"].forEach(function(n){
+  var o = W[n];
+  W[n] = function(){ var a = arguments, t = this; return noBuilds(function(){ return o.apply(t, a); }); };
+});
+var oDecide = W.decide;
+W.decide = function(id){
+  var p = raw().find(function(x){ return x.id === id; });
+  if (p && p.kind === "build") return;
+  return oDecide.apply(this, arguments);
+};
+
+/* screenshot shrink (same as payments) */
+function shrink(file){
+  return new Promise(function(res, rej){
+    var r = new FileReader();
+    r.onerror = rej;
+    r.onload = function(){
+      var im = new Image();
+      im.onerror = rej;
+      im.onload = function(){
+        var tries = [[900, 0.6], [700, 0.5], [550, 0.4]], out = "";
+        for (var i = 0; i < tries.length; i++) {
+          var s = Math.min(1, tries[i][0] / Math.max(im.width, im.height));
+          var c = document.createElement("canvas");
+          c.width = Math.max(1, Math.round(im.width * s)); c.height = Math.max(1, Math.round(im.height * s));
+          c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+          out = c.toDataURL("image/jpeg", tries[i][1]);
+          if (out.length < 600000) break;
+        }
+        out.length < 900000 ? res(out) : rej(new Error("too big"));
+      };
+      im.src = r.result;
+    };
+    r.readAsDataURL(file);
+  });
+}
+
+function fmt(t){
+  var parts = String(t).split("```"), out = "";
+  for (var i = 0; i < parts.length; i++) {
+    if (i % 2 === 1) {
+      var c = parts[i].replace(/^[a-zA-Z0-9+#-]*\n/, "").replace(/\n$/, "");
+      codes.push(c);
+      out += '<div style="position:relative;margin:8px 0"><button class="g" style="position:absolute;right:6px;top:6px;padding:4px 10px;font-size:12px" onclick="bCopy(' + (codes.length - 1) + ',this)">Copy</button>' +
+        '<pre style="background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:34px 10px 10px;overflow-x:auto;max-height:340px;font-size:12px;white-space:pre">' + esc(c) + '</pre></div>';
+    } else out += esc(parts[i]).replace(/\n/g, "<br>");
+  }
+  return out;
+}
+W.bCopy = function(i, btn){
+  var t = codes[i] || "";
+  var done = function(){ btn.textContent = "Copied ✓"; setTimeout(function(){ btn.textContent = "Copy"; }, 1500); };
+  try { navigator.clipboard.writeText(t).then(done, function(){ fb(t); done(); }); } catch (e) { fb(t); done(); }
+};
+function fb(t){ var x = document.createElement("textarea"); x.value = t; document.body.appendChild(x); x.select(); try { document.execCommand("copy"); } catch (e) {} document.body.removeChild(x); }
+function firstCode(t){
+  var m = String(t).match(/```[a-zA-Z0-9+#-]*\n([\s\S]*?)```/);
+  return m ? m[1] : String(t);
+}
+W.bDownload = function(id){
+  var p = builds().find(function(x){ return x.id === id; });
+  if (!p || !p.result) return;
+  var ext = p.btype === "website" ? "index.html" : p.btype === "bot" ? "bot.js" : "app.txt";
+  var multi = (String(p.result).match(/```/g) || []).length > 2;
+  if (multi) ext = "project.txt";
+  var blob = new Blob([multi ? p.result : firstCode(p.result)], { type: "text/plain" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = ext; document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 500);
+};
+
+/* ---------- user: order page ---------- */
+function myBuilds(u){
+  var mine = builds().filter(function(x){ return x.email === u.email; });
+  if (!mine.length) return "";
+  codes = [];
+  return '<div class="card"><h2>My builds</h2>' + mine.map(function(p){
+    return '<div style="margin:10px 0;padding-top:10px;border-top:1px solid var(--line)"><div class="top"><b>' + esc(TYPES[p.btype] || p.btype) + '</b>' + pill(p.status) + '</div>' +
+      '<span class="mut">' + new Date(p.at).toLocaleString() + '</span><br><span class="mut">' + esc(String(p.brief || "").slice(0, 160)) + '</span>' +
+      (p.status === "delivered" && p.result ? '<div style="margin-top:8px">' + fmt(p.result) + '<div class="row"><button onclick="bDownload(\'' + p.id + '\')">⬇ Download file</button></div></div>' : '') +
+      (p.status === "rejected" ? '<p class="mut" style="color:#fcd34d">The admin could not accept this order. Please contact support.</p>' : '') + '</div>';
+  }).join("") + '</div>';
+}
+function orderView(u){
+  var price = "KES " + BUILD_PRICE + " per project";
+  return '<div class="top"><button class="g" onclick="view=\'ai\';render()">← Back</button></div>' +
+    '<div class="card"><h2>🛠️ Order a build</h2><p class="mut">Only want the code? Ask Funka AI in the chat. It is free. If you want us to build the whole project for you, order it here. After payment, the admin checks it and your finished project appears here.</p>' +
+    '<select id="btype"><option value="website">Website</option><option value="app">Mobile app</option><option value="bot">Bot (WhatsApp / Telegram / Discord)</option></select>' +
+    '<textarea id="bbrief" rows="5" placeholder="Describe what you want. Example: a website for my barber shop in Nairobi with services, prices and a WhatsApp button."></textarea>' +
+    '<p class="mut">Price: <b style="color:#fff">' + esc(price) + '</b><br>Send the money by M-Pesa to <b style="color:#fff">' + esc(CFG.MPESA) + '</b>, then upload the screenshot of the M-Pesa message.</p>' +
+    '<input id="bcode" placeholder="M-Pesa code (optional)"><input id="bshot" type="file" accept="image/*">' +
+    '<div class="row"><button id="bsend" onclick="bSubmit()">Send order</button></div></div>' + myBuilds(u);
+}
+W.bSubmit = async function(){
+  var u = me(), brief = (($("#bbrief") || {}).value || "").trim(), f = $("#bshot") && $("#bshot").files[0];
+  if (brief.length < 20) return alert("Please describe what you want (at least a few words).");
+  if (!f) return alert("Please upload your M-Pesa payment screenshot.");
+  if (builds().some(function(x){ return x.email === u.email && (x.status === "pending" || x.status === "building"); })) return alert("You already have an order in progress.");
+  var btn = $("#bsend"); btn.disabled = true; btn.textContent = "Uploading...";
+  var shot;
+  try { shot = await shrink(f); } catch (e) { btn.disabled = false; btn.textContent = "Send order"; return alert("Could not use that image. Try another screenshot."); }
+  var ps = raw().slice();
+  ps.push({ id: uid(), kind: "build", btype: $("#btype").value, brief: brief.slice(0, 3000), plan: "build", email: u.email,
+    code: (($("#bcode") || {}).value || "").trim().toUpperCase(), shot: shot, status: "pending", at: Date.now() });
+  db.set("pays", ps);
+  alert("Order sent! The admin will check your payment and start your build.");
+  render();
+};
+
+/* ---------- admin: AI projects ---------- */
+function askAI(prompt){
+  var user = W.FB && W.FB.auth && W.FB.auth.currentUser;
+  if (!user) return Promise.reject(new Error("login"));
+  return user.getIdToken().then(function(token){
+    return fetch(AI_URL, { method: "POST", headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
+      body: JSON.stringify({ messages: [{ role: "user", content: prompt }] }) });
+  }).then(function(r){ return r.json(); }).then(function(d){ if (d.reply) return d.reply; throw new Error(d.error || "AI error"); });
+}
+function setBuild(id, fn){
+  var ps = raw().slice(), p = ps.find(function(x){ return x.id === id; });
+  if (!p) return;
+  fn(p); db.set("pays", ps);
+}
+W.bAccept = function(id){ setBuild(id, function(p){ p.status = "building"; }); render(); };
+W.bReject = function(id){ if (!confirm("Reject this order?")) return; setBuild(id, function(p){ p.status = "rejected"; }); render(); };
+W.bDraft = function(id, v){ drafts[id] = v; };
+W.bSave = function(id){ setBuild(id, function(p){ p.result = drafts[id] || p.result || ""; }); alert("Draft saved."); };
+W.bDeliver = function(id){
+  var v = drafts[id] || (builds().find(function(x){ return x.id === id; }) || {}).result || "";
+  if (!v.trim()) return alert("Nothing to deliver yet. Generate or paste the code first.");
+  if (!confirm("Deliver this to the user now?")) return;
+  setBuild(id, function(p){ p.result = v; p.status = "delivered"; p.deliveredAt = Date.now(); });
+  render();
+};
+function brief1(p){ return "Type: " + (TYPES[p.btype] || p.btype) + ". Customer request: " + String(p.brief || "").slice(0, 1100); }
+var RULES = " Define every CSS variable you use. Do not invent facts such as addresses, phone numbers or dates; use clear placeholders like +254 7XX XXX XXX.";
+W.bGen = async function(id){
+  var p = builds().find(function(x){ return x.id === id; });
+  if (!p || busyId) return;
+  busyId = id; busyMsg = "AI is writing…"; render();
+  var prompt = "Build this for a paying customer. " + brief1(p) +
+    "\n\nReply with ONE complete, working, mobile-friendly solution. For a website put all HTML, CSS and JS in a single file inside ONE code block. For a bot give the full code file in ONE code block, then short setup steps. For an app give the full single-file web app code." + RULES;
+  try {
+    var t = await askAI(prompt);
+    drafts[id] = t;
+    setBuild(id, function(x){ x.result = t; });
+  } catch (e) { alert("AI could not finish: " + e.message + ". Try again."); }  W[n] = function(id){ if (locked(id)) return; return o.apply(this, arguments); };
 });
 
 var oHome = W.vHome;
@@ -1285,22 +1265,36 @@ function steps() {
 setInterval(function () { if (view === "ai") { steps(); } }, 500);
 
 /* ---------- composer row: + menu, Speak, Live orb ---------- */
-var dict = false, drec = null, dbase = "", dorig = "", dquiet = 0;
+var dict = false, drec = null, dbase = "", dorig = "", dtries = 0, dstart = 0;
+/* the phone repeats the same words in several results; keep only the longest version of each */
+function joinSegs(e) {
+  var segs = [];
+  for (var i = 0; i < e.results.length; i++) {
+    var t = String(e.results[i][0].transcript || "").trim(); if (!t) continue;
+    var p = segs.length ? segs[segs.length - 1] : "";
+    if (p && t.toLowerCase().indexOf(p.toLowerCase()) === 0) segs[segs.length - 1] = t; else segs.push(t);
+  }
+  return segs.join(" ");
+}
 function dictStart() {
   if (!SR) { alert("Voice is not available on this phone's browser. Use the microphone on your keyboard instead."); dict = false; paintBar(); return; }
   var r = new SR(); drec = r;
   r.lang = lang === "auto" ? "en-KE" : lang; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
   var got = false;
-  r.onresult = function (e) { var s = ""; got = true; dquiet = 0; for (var i = 0; i < e.results.length; i++) s += e.results[i][0].transcript + " "; setText((dbase + " " + s).trim()); hot(); };
+  r.onresult = function (e) { got = true; dtries = 0; setText((dbase + " " + joinSegs(e)).trim()); hot(); };
   r.onerror = function (e) { if (e && (e.error === "not-allowed" || e.error === "service-not-allowed")) { alert("Please allow the microphone for this app (phone Settings, Apps, Funka Host, Permissions, Microphone)."); dict = false; } };
   r.onend = function () {
     if (r !== drec) return;
     if (got) dbase = (ta() ? ta().value : dbase);
-    if (!got && ++dquiet >= 4) dict = false;
-    if (dict && view === "ai" && ta()) setTimeout(function () { if (dict && r === drec) dictStart(); }, 250);
+    /* a pause never ends dictation: listen again until the user taps cancel, stop or send */
+    if (dict && view === "ai" && ta() && Date.now() - dstart < 600000) setTimeout(function () { if (dict && r === drec) dictStart(); }, got ? 150 : 350);
     else { dict = false; paintBar(); }
   };
-  try { r.start(); } catch (e) { dict = false; }
+  try { r.start(); } catch (e) {
+    if (++dtries < 15) setTimeout(function () { if (dict && r === drec) dictStart(); }, 500);
+    else { dict = false; paintBar(); }
+    return;
+  }
   paintBar();
 }
 var hotT = null;
@@ -1316,7 +1310,7 @@ W.fv10RecSend = function () { endDict(); var t = ta(); paintBar(); if (t && t.va
 W.fv10Speak = function () {
   if (dict) { dict = false; try { drec.stop(); } catch (e) {} paintBar(); return; }
   if (!ta()) return;
-  dict = true; dquiet = 0; dbase = ta().value.trim(); dorig = dbase; dictStart();
+  dict = true; dtries = 0; dstart = Date.now(); dbase = ta().value.trim(); dorig = dbase; dictStart();
 };
 W.fv10Menu = function () {
   var m = document.getElementById("fvmenu");
@@ -1377,7 +1371,8 @@ function paintBar() {
     '<button class="rb" onclick="fv10Speak()">🎤</button>' +
     '<button class="orbbtn" title="Live talk" onclick="fv10Live()"></button></div>' +
     '<input id="fv10img" type="file" accept="image/*" style="display:none" onchange="fv10Img(this)">' +
-    '<input id="fv10txt" type="file" accept=".txt,.js,.json,.html,.css,.py,.md,.csv,text/*" style="display:none" onchange="fv10Txt(this)">';  t.parentElement.insertBefore(b, t);
+    '<input id="fv10txt" type="file" accept=".txt,.js,.json,.html,.css,.py,.md,.csv,text/*" style="display:none" onchange="fv10Txt(this)">';
+  t.parentElement.insertBefore(b, t);
 }
 
 /* ---------- LIVE: orb screen ---------- */
@@ -1420,8 +1415,7 @@ function closeLive() {
   live = false; lgen++;
   try { if (lrec) { var r = lrec; lrec = null; r.onend = null; r.abort(); } } catch (e) {}
   if (lcheck) { clearInterval(lcheck); lcheck = null; }
-  stopSpeaking();
-  var o = document.getElementById("lvx"); if (o) o.remove();
+  stopSpeaking();  var o = document.getElementById("lvx"); if (o) o.remove();
 }
 W.fv10Live = openLive;
 W.fv10Close = closeLive;
@@ -1476,15 +1470,15 @@ W.fv10Sound = function () { soundOn = !soundOn; save("funkaSound", soundOn ? "1"
 
 function recLang() { return lang === "auto" ? (recAlt ? "sw-KE" : "en-KE") : lang; }
 
-function liveListen() {
+function liveListen(carry, lastAt) {
   if (!live || muted || busy || speaking || lrec) return;
   if (!SR) { lstatus = "Voice is not available on this browser."; paintLive(); return; }
-  var gen = lgen, r = new SR(), last = 0, heard = false;
-  lrec = r; lfinal = "";
+  var gen = lgen, r = new SR(), last = lastAt || Date.now(), heard = !!carry, mine = false, base = carry || "";
+  lrec = r; lfinal = base;
   r.lang = recLang(); r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
   r.onresult = function (e) {
-    var s = ""; for (var i = 0; i < e.results.length; i++) s += e.results[i][0].transcript + " ";
-    lfinal = s.trim(); heard = true; last = Date.now(); lsilence = 0; youText = lfinal; paintLive();
+    var s = joinSegs(e);
+    lfinal = (base + " " + s).trim(); heard = true; last = Date.now(); lsilence = 0; youText = lfinal; paintLive();
   };
   r.onerror = function (e) {
     if (e && (e.error === "not-allowed" || e.error === "service-not-allowed")) {
@@ -1495,13 +1489,16 @@ function liveListen() {
     if (gen !== lgen || r !== lrec) return;
     lrec = null;
     if (lcheck) { clearInterval(lcheck); lcheck = null; }
+    /* the phone cut the microphone during a thinking pause: keep what was said and listen again */
+    if (!mine && lfinal && Date.now() - last < 3000 && !muted) { var keep = lfinal, at = last; return setTimeout(function () { if (gen === lgen) liveListen(keep, at); }, 150); }
     finishTurn(lfinal);
   };
-  try { r.start(); } catch (e) { lrec = null; setTimeout(function () { if (gen === lgen) liveListen(); }, 600); return; }
+  try { r.start(); } catch (e) { lrec = null; setTimeout(function () { if (gen === lgen) liveListen(carry, lastAt); }, 600); return; }
   if (lcheck) clearInterval(lcheck);
   lcheck = setInterval(function () {
     if (gen !== lgen || r !== lrec) { clearInterval(lcheck); lcheck = null; return; }
-    if (heard && Date.now() - last > 1600) { clearInterval(lcheck); lcheck = null; try { r.stop(); } catch (e) {} }
+    /* wait 3.5 seconds of real silence before sending, so a pause to remember a word is fine */
+    if (heard && Date.now() - last > 3500) { clearInterval(lcheck); lcheck = null; mine = true; try { r.stop(); } catch (e) {} }
   }, 250);
   paintLive();
 }
